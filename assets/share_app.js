@@ -1,5 +1,5 @@
 /* ============================================================================
- * share_app.js — 8805 实战行情分享版 v2 主应用（7大内核Tab · 零innerHTML · 按需分片加载）
+ * share_app.js — 实战行情分享版 v2 主应用（7大内核Tab · 零innerHTML · 按需分片加载）
  * ============================================================================ */
 (function (global) {
   "use strict";
@@ -35,7 +35,10 @@
     revNewsTab: "cn",
     // 抽屉状态
     drawerOpen: false,
-    drawerCode: ""
+    drawerCode: "",
+    // 分片防风暴状态
+    inflight: {},
+    failed: {}
   };
 
   /* ==================== 数据按需加载与 SWR 缓存 ==================== */
@@ -59,7 +62,7 @@
     }).catch(function () { return appState.manifest; });
   }
 
-  function ensureShard(name) {
+  function ensureShard(name, forceRetry) {
     var mapKey = {
       core_live: "core",
       sector_pack: "sector",
@@ -69,11 +72,34 @@
       baozhu_pack: "baozhu"
     }[name];
     if (!mapKey) return Promise.resolve(null);
-    if (appState[mapKey]) return Promise.resolve(appState[mapKey]);
-    return fetchJson(shardUrl(name)).then(function (d) {
+    if (!forceRetry && appState[mapKey]) return Promise.resolve(appState[mapKey]);
+    if (appState.inflight[name]) return appState.inflight[name];
+    delete appState.failed[name];
+    var p = fetchJson(shardUrl(name)).then(function (d) {
+      delete appState.inflight[name];
       appState[mapKey] = d;
       return d;
-    }).catch(function () { return null; });
+    }).catch(function () {
+      delete appState.inflight[name];
+      appState.failed[name] = true;
+      return null;
+    });
+    appState.inflight[name] = p;
+    return p;
+  }
+
+  function renderShardRetry(box, name, label, renderFn) {
+    UI.clearEl(box);
+    box.appendChild(h("div", { class: "empty" }, [
+      h("div", { style: { marginBottom: "8px" } }, label + "加载失败，请检查网络后重试"),
+      h("button", {
+        type: "button",
+        class: "tbtn on",
+        onClick: function () {
+          ensureShard(name, true).then(function (d) { if (d) renderFn(); else renderShardRetry(box, name, label, renderFn); });
+        }
+      }, "↻ 重新加载")
+    ]));
   }
 
   function ensureBaozhuScript() {
@@ -212,8 +238,16 @@
     }
 
     ensureShard("kline_pack").then(function (pack) {
+      if (!appState.drawerOpen || appState.drawerCode !== code6) return;
       var stocks = (pack && pack.stocks) || {};
       var rec = stocks[code6];
+      UI.clearEl(metaEl);
+      if (contextNote) {
+        metaEl.appendChild(h("div", { class: "mw-cell" }, [
+          h("span", { class: "k" }, "关联策略 / 信号说明"),
+          h("span", { class: "v", style: { fontWeight: "500" } }, contextNote)
+        ]));
+      }
       if (!rec || !Array.isArray(rec.bars) || !rec.bars.length) {
         if (hudEl) hudEl.textContent = "该标的暂未纳入本期 60 日预烘 K 线包（仅预烘选股/竞价/A200/异动公开重点标的）。";
         UI.drawKlineCanvas(canvas, [], { resetView: true });
@@ -265,42 +299,69 @@
   function renderPicking() {
     var box = document.getElementById("page-picking");
     if (!box) return;
-    UI.clearEl(box);
     var core = appState.core;
-    if (!core) { box.appendChild(h("div", { class: "empty" }, "正在加载选股数据…")); return; }
+    if (!core) {
+      UI.clearEl(box);
+      box.appendChild(h("div", { class: "empty" }, "正在加载选股数据…"));
+      return;
+    }
 
-    box.appendChild(buildWindHero(core));
-
-    var modes = core.modes || [];
-    // 顶部切换条（卡片 / 表格 / 战法树 + 搜索）
-    var bar = h("div", { class: "subtabs" }, [
-      h("button", { type: "button", class: "tbtn" + (appState.pkLayout === "cards" ? " on" : ""), onClick: function () { appState.pkLayout = "cards"; renderPicking(); } }, "高密卡墙"),
-      h("button", { type: "button", class: "tbtn" + (appState.pkLayout === "table" ? " on" : ""), onClick: function () { appState.pkLayout = "table"; renderPicking(); } }, "紧凑表格"),
-      h("button", { type: "button", class: "tbtn" + (appState.pkLayout === "tree" ? " on" : ""), onClick: function () { appState.pkLayout = "tree"; renderPicking(); } }, "🌳 现役战法树"),
-      h("input", {
+    // 复用顶栏搜索框，避免每敲一字重建 <input> 导致失焦与打断中文 IME
+    var listHost = document.getElementById("pkListHost");
+    if (!listHost || !box.contains(listHost)) {
+      UI.clearEl(box);
+      var heroHost = h("div", { id: "pkHeroHost" });
+      var inp = h("input", {
         type: "search",
+        id: "pkSearchInput",
         class: "sinp",
         placeholder: "搜代码 / 名称 / 板块…",
         value: appState.pkSearch,
         style: { marginLeft: "auto" },
-        onInput: function (e) { appState.pkSearch = e.target.value.trim(); renderPicking(); }
-      })
-    ]);
-    box.appendChild(bar);
+        onInput: function (e) { appState.pkSearch = e.target.value; renderPickingBody(); }
+      });
+      var bar = h("div", { class: "subtabs", id: "pkToolBar" }, [
+        h("button", { type: "button", class: "tbtn", dataset: { pkl: "cards" }, onClick: function () { appState.pkLayout = "cards"; renderPickingBody(); } }, "高密卡墙"),
+        h("button", { type: "button", class: "tbtn", dataset: { pkl: "table" }, onClick: function () { appState.pkLayout = "table"; renderPickingBody(); } }, "紧凑表格"),
+        h("button", { type: "button", class: "tbtn", dataset: { pkl: "tree" }, onClick: function () { appState.pkLayout = "tree"; renderPickingBody(); } }, "🌳 现役战法树"),
+        inp
+      ]);
+      listHost = h("div", { id: "pkListHost" });
+      box.appendChild(heroHost);
+      box.appendChild(bar);
+      box.appendChild(listHost);
+    }
+    var heroHostEl = document.getElementById("pkHeroHost");
+    if (heroHostEl) {
+      UI.clearEl(heroHostEl);
+      heroHostEl.appendChild(buildWindHero(core));
+    }
+    renderPickingBody();
+  }
 
+  function renderPickingBody() {
+    var box = document.getElementById("pkListHost");
+    var core = appState.core;
+    if (!box || !core) return;
+    UI.clearEl(box);
+    var tBtns = document.querySelectorAll("#pkToolBar [data-pkl]");
+    for (var ti = 0; ti < tBtns.length; ti++) {
+      tBtns[ti].classList.toggle("on", tBtns[ti].getAttribute("data-pkl") === appState.pkLayout);
+    }
+
+    var modes = core.modes || [];
     if (appState.pkLayout === "tree") {
       renderStrategyTree(box, core.strategy_tree);
       return;
     }
 
-    // 模式胶囊筛选
     var totalRows = 0;
     for (var i = 0; i < modes.length; i++) totalRows += (modes[i].rows || []).length;
     var pills = [
       h("button", {
         type: "button",
         class: "mpill" + (appState.pkModeId === "all" ? " on" : ""),
-        onClick: function () { appState.pkModeId = "all"; renderPicking(); }
+        onClick: function () { appState.pkModeId = "all"; renderPickingBody(); }
       }, ["全部现役模式", h("span", { class: "cnt mono" }, String(totalRows))])
     ];
     for (var j = 0; j < modes.length; j++) {
@@ -310,7 +371,7 @@
         pills.push(h("button", {
           type: "button",
           class: cls,
-          onClick: function () { appState.pkModeId = m.id; renderPicking(); }
+          onClick: function () { appState.pkModeId = m.id; renderPickingBody(); }
         }, [
           m.name || m.id,
           h("span", { class: "cnt mono" }, String(n))
@@ -319,7 +380,7 @@
     }
     box.appendChild(h("div", { class: "mode-pills" }, pills));
 
-    var q = appState.pkSearch.toLowerCase();
+    var q = appState.pkSearch.trim().toLowerCase();
     var activeModes = modes.filter(function (m) {
       return appState.pkModeId === "all" || m.id === appState.pkModeId;
     });
@@ -482,29 +543,47 @@
       ])
     ]));
 
-    // 09:26 出手台
-    var mainRows = ad.main_rows || [];
-    var watchRows = ad.watch_rows || [];
+    // 09:26 出手台（兼容真实键 main_force / ace_watch + gap_pct / mode_name）
+    var mainRows = ad.main_force || ad.main_rows || [];
+    var watchRows = ad.ace_watch || ad.watch_rows || [];
     var deskBody = [];
     if (!mainRows.length) {
       deskBody.push(h("div", { class: "mw-cell", style: { marginBottom: "8px" } }, ad.empty_headline || "今日 09:26 一线主力无出手标的 · 严格管住手"));
     } else {
       deskBody.push(h("div", { class: "pro-grid", style: { padding: "0 0 8px" } }, mainRows.map(function (r) {
+        var gPct = r.gap_pct != null ? r.gap_pct : (r.open_pct != null ? r.open_pct : r.chg);
         return h("div", { class: "pcard is-main" }, [
-          h("div", { class: "pch" }, [stockTrigger(r.code, r.name, "竞价主力 · " + (r.reason || r.why || "")), h("span", { class: "sb main" }, r.tag || "一线主力")]),
-          h("div", { class: "pmetrics mono" }, [
-            h("span", { class: UI.signCls(r.open_pct || r.chg) }, "开 " + UI.pct(r.open_pct != null ? r.open_pct : r.chg, 2)),
-            r.mv_yi != null ? h("span", { class: "mut" }, UI.fmt(r.mv_yi, 1) + "亿") : null,
-            r.amt_wan != null ? h("span", { class: "mut" }, "竞价 " + UI.fmt(r.amt_wan, 0) + "万") : null
+          h("div", { class: "pch" }, [
+            stockTrigger(r.code, r.name, (r.mode_name || "竞价主力") + " · " + (r.book_note || r.reason || r.why || "")),
+            h("span", { class: "sb main" }, r.pos_limit_badge || r.mode_name || r.tag || "一线主力")
           ]),
-          h("div", { class: "pwhy" }, r.reason || r.why || "")
+          h("div", { class: "pmetrics mono" }, [
+            h("span", { class: UI.signCls(gPct) }, "开 " + UI.pct(gPct, 2)),
+            r.open_px != null ? h("span", null, UI.fmt(r.open_px, 2)) : null,
+            r.mv_yi != null ? h("span", { class: "mut" }, UI.fmt(r.mv_yi, 1) + "亿") : null,
+            r.sw_l2 ? h("span", { class: "sb mut" }, r.sw_l2) : null
+          ]),
+          h("div", { class: "pwhy" }, r.book_note || r.reason || r.why || "")
         ]);
       })));
     }
     if (watchRows.length) {
-      deskBody.push(h("div", { class: "mut", style: { fontSize: "12px", fontWeight: "700", margin: "6px 0" } }, "前向观察候选 (" + watchRows.length + ")"));
-      deskBody.push(h("div", { class: "tl-codes" }, watchRows.slice(0, 16).map(function (r) {
-        return stockPill(r.code, (r.name || "") + " " + UI.pct(r.open_pct != null ? r.open_pct : r.chg, 1), r.reason || "");
+      deskBody.push(h("div", { class: "mut", style: { fontSize: "12px", fontWeight: "700", margin: "6px 0" } }, "前向王牌观察 (" + watchRows.length + ")"));
+      deskBody.push(h("div", { class: "pro-grid", style: { padding: "0" } }, watchRows.slice(0, 16).map(function (r) {
+        var gPct = r.gap_pct != null ? r.gap_pct : (r.open_pct != null ? r.open_pct : r.chg);
+        return h("div", { class: "pcard is-ace" }, [
+          h("div", { class: "pch" }, [
+            stockTrigger(r.code, r.name, (r.mode_name || "王牌观察") + " · " + (r.book_note || r.why || "")),
+            h("span", { class: "sb watch" }, r.pos_limit_badge || r.mode_name || "观察")
+          ]),
+          h("div", { class: "pmetrics mono" }, [
+            h("span", { class: UI.signCls(gPct) }, "开 " + UI.pct(gPct, 2)),
+            r.open_px != null ? h("span", null, UI.fmt(r.open_px, 2)) : null,
+            r.mv_yi != null ? h("span", { class: "mut" }, UI.fmt(r.mv_yi, 1) + "亿") : null,
+            r.sw_l2 ? h("span", { class: "sb mut" }, r.sw_l2) : null
+          ]),
+          h("div", { class: "pwhy" }, r.book_note || r.reason || r.why || "")
+        ]);
       })));
     }
     box.appendChild(h("div", { class: "blk" }, [
@@ -622,10 +701,12 @@
           }))
         ])
       ]);
-      var penList = (off.sw_l2_penetration || []).map(function (sw) {
+      var penList = (off.sw_l2_penetration || []).filter(function (sw) {
+        return sw && sw.name && sw.net_yi != null;
+      }).map(function (sw) {
         return h("div", { class: "news-row", style: { justifyContent: "space-between" } }, [
           h("span", { style: { fontWeight: "700" } }, sw.name),
-          h("span", { class: "mono " + UI.signCls(sw.net_yi) }, (sw.net_yi > 0 ? "+" : "") + UI.fmt(sw.net_yi, 2) + "亿")
+          h("span", { class: "mono " + UI.signCls(sw.net_yi) }, (sw.net_yi > 0 ? "+" : "") + UI.fmt(sw.net_yi, 2) + "亿" + (sw.weight_pct != null ? (" (" + UI.fmt(sw.weight_pct, 1) + "%)") : ""))
         ]);
       });
       box.appendChild(h("div", { class: "grid-2" }, [
@@ -677,7 +758,7 @@
     box.appendChild(h("div", { class: "grid-2" }, [
       h("div", { class: "blk" }, [
         h("div", { class: "blk-hd" }, [
-          h("span", { class: "blk-tt" }, "⚡ 高质量实时异动时间轴（已洗除杂音与私密自选）")
+          h("span", { class: "blk-tt" }, "⚡ 实时盘中异动与情报时间轴")
         ]),
         h("div", { class: "blk-bd" }, [
           h("div", { class: "subtabs" }, catDefs.map(function (cd) {
@@ -691,8 +772,14 @@
         ])
       ]),
       h("div", { class: "blk" }, [
-        h("div", { class: "blk-hd" }, [h("span", { class: "blk-tt" }, "📰 实时市场快讯 & 突破提示")]),
+        h("div", { class: "blk-hd" }, [h("span", { class: "blk-tt" }, "📰 实时市场快讯 & 今日入选")]),
         h("div", { class: "blk-bd" }, [
+          (rt.today_picks && rt.today_picks.length) ? h("div", { style: { marginBottom: "10px" } }, [
+            h("div", { class: "mut", style: { fontSize: "11.5px", fontWeight: "700", marginBottom: "5px" } }, "今日信号标的（点击看 K 线）"),
+            h("div", { class: "tl-codes" }, rt.today_picks.map(function (pk) {
+              return stockPill(pk.code, (pk.name || pk.code) + (pk.pct_chg != null ? (" " + UI.pct(pk.pct_chg, 1)) : ""), pk.why || pk.mode_name || "");
+            }))
+          ]) : null,
           (rt.alerts && rt.alerts.length) ? h("div", { style: { marginBottom: "10px" } }, [
             h("div", { class: "mut", style: { fontSize: "11.5px", fontWeight: "700", marginBottom: "5px" } }, "盘中突破提示"),
             h("div", { class: "tl-codes" }, rt.alerts.map(function (al) {
@@ -739,8 +826,15 @@
     }
 
     if (!appState.sector) {
+      if (appState.failed.sector_pack) {
+        renderShardRetry(box, "sector_pack", "板块深度数据包", renderRotation);
+        return;
+      }
       box.appendChild(h("div", { class: "empty" }, "正在按需加载板块深度数据包…"));
-      ensureShard("sector_pack").then(renderRotation);
+      ensureShard("sector_pack").then(function (d) {
+        if (d) renderRotation();
+        else renderShardRetry(box, "sector_pack", "板块深度数据包", renderRotation);
+      });
       return;
     }
 
@@ -775,6 +869,7 @@
 
     var cards = h("div", { class: "pro-grid" }, list.length ? list.map(function (b) {
       var bname = b.board || b.name || "";
+      var chgVal = b.rt_chg != null ? b.rt_chg : (b.chg_pct != null ? b.chg_pct : b.d1);
       var isSel = appState.rotBoard === bname;
       return h("div", {
         class: "pcard" + (isSel ? " is-ace" : ""),
@@ -783,14 +878,15 @@
       }, [
         h("div", { class: "pch" }, [
           h("span", { class: "pnm" }, bname),
-          b.chg_pct != null ? h("span", { class: "mono " + UI.signCls(b.chg_pct), style: { marginLeft: "auto", fontWeight: "800" } }, UI.pct(b.chg_pct, 2)) : null
+          chgVal != null ? h("span", { class: "mono " + UI.signCls(chgVal), style: { marginLeft: "auto", fontWeight: "800" } }, UI.pct(chgVal, 2)) : null
         ]),
         h("div", { class: "pmetrics mono" }, [
-          b.zt_cnt != null ? h("span", { class: "up" }, "涨停 " + b.zt_cnt) : null,
           b.score != null ? h("span", { class: "acc" }, "强度 " + UI.fmt(b.score, 1)) : null,
+          b.net_yi != null ? h("span", { class: UI.signCls(b.net_yi) }, "净额 " + (b.net_yi > 0 ? "+" : "") + UI.fmt(b.net_yi, 2) + "亿") : null,
+          b.pctile != null ? h("span", { class: "mut" }, "水位 " + UI.fmt(b.pctile, 0) + "%") : null,
           b.fq_type ? h("span", { class: "sb mut" }, b.fq_type) : null
         ]),
-        b.reason || b.note ? h("div", { class: "pwhy" }, b.reason || b.note) : null
+        (Array.isArray(b.tags) && b.tags.length) ? h("div", { class: "pwhy" }, b.tags.join(" · ")) : (b.reason || b.note ? h("div", { class: "pwhy" }, b.reason || b.note) : null)
       ]);
     }) : [h("div", { class: "empty" }, "当前分区暂无板块")]);
     box.appendChild(h("div", { class: "blk" }, [
@@ -870,9 +966,10 @@
       onHover: function (pt, mx, my) {
         if (!pt) { rqTip.hidden = true; return; }
         rqTip.hidden = false;
-        rqTip.style.left = Math.min(mx + 12, 260) + "px";
-        rqTip.style.top = Math.max(8, my - 36) + "px";
         rqTip.textContent = pt.name + " ｜ 涨跌 " + UI.pct(pt.x, 2) + " ｜ 超额 " + UI.pct(pt.y, 2) + " (" + (pt.q || "") + ")";
+        var maxL = Math.max(8, (rqCanvas.clientWidth || 300) - (rqTip.offsetWidth || 180) - 8);
+        rqTip.style.left = Math.max(8, Math.min(mx + 12, maxL)) + "px";
+        rqTip.style.top = Math.max(8, my - 36) + "px";
       }
     });
     UI.drawScatterQuadrant(fqCanvas, fq.points || [], {
@@ -881,9 +978,10 @@
       onHover: function (pt, mx, my) {
         if (!pt) { fqTip.hidden = true; return; }
         fqTip.hidden = false;
-        fqTip.style.left = Math.min(mx + 12, 260) + "px";
-        fqTip.style.top = Math.max(8, my - 36) + "px";
         fqTip.textContent = pt.name + " [" + (pt.type || "") + "] ｜ AMV " + UI.pct(pt.amv_chg, 2) + " ｜ 净额 " + UI.fmt(pt.net_yi, 2) + "亿";
+        var maxL = Math.max(8, (fqCanvas.clientWidth || 300) - (fqTip.offsetWidth || 180) - 8);
+        fqTip.style.left = Math.max(8, Math.min(mx + 12, maxL)) + "px";
+        fqTip.style.top = Math.max(8, my - 36) + "px";
       }
     });
 
@@ -1054,8 +1152,15 @@
     if (!box) return;
     UI.clearEl(box);
     if (!appState.review) {
+      if (appState.failed.review_pack) {
+        renderShardRetry(box, "review_pack", "每日复盘数据包", renderReview);
+        return;
+      }
       box.appendChild(h("div", { class: "empty" }, "正在按需加载每日复盘数据包…"));
-      ensureShard("review_pack").then(renderReview);
+      ensureShard("review_pack").then(function (d) {
+        if (d) renderReview();
+        else renderShardRetry(box, "review_pack", "每日复盘数据包", renderReview);
+      });
       return;
     }
 
@@ -1064,8 +1169,10 @@
     var br = pack.brief || {};
     var mkt = br.market || {};
     var bias = rv.bias || {};
+    var rMetrics = Array.isArray(rv.metrics) ? rv.metrics : [];
 
-    // 复盘定调 + 情绪五数
+    // 复盘定调 + 复盘当日结构统计（不混用过期简报日期）
+    var metricSummary = rMetrics.slice(0, 4).map(function (m) { return (m.label || "") + " " + (m.value || ""); }).join(" · ");
     box.appendChild(h("div", { class: "kpi-grid" }, [
       h("div", { class: "kpi-box" }, [
         h("span", { class: "kl" }, "盘后定调 · " + (rv.date || pack.date || "")),
@@ -1073,9 +1180,9 @@
         h("span", { class: "ks" }, bias.reason || "—")
       ]),
       h("div", { class: "kpi-box" }, [
-        h("span", { class: "kl" }, "涨停 / 跌停 / 炸板"),
-        h("span", { class: "kv mono" }, (mkt.up || 0) + " / " + (mkt.down || 0) + " / " + (mkt.zha || 0)),
-        h("span", { class: "ks mono" }, "连板 " + (mkt.lianban || 0) + " 家 · 最高 " + (mkt.max_lb || 0) + " 板")
+        h("span", { class: "kl" }, "盘面结构指标（" + (rv.date || "") + "）"),
+        h("span", { class: "kv mono", style: { fontSize: "14px" } }, metricSummary || ((mkt.up || 0) + "涨停 / " + (mkt.down || 0) + "跌停")),
+        h("span", { class: "ks mono" }, (br.date && br.date !== rv.date) ? ("简报归档日 " + br.date) : ("最高连板 " + (mkt.max_lb || 0) + " 板"))
       ]),
       h("div", { class: "kpi-box" }, [
         h("span", { class: "kl" }, "主线聚焦板块"),
@@ -1085,7 +1192,7 @@
       h("div", { class: "kpi-box" }, [
         h("span", { class: "kl" }, "风险提示项"),
         h("span", { class: "kv mono" }, String((rv.risk_points || []).length) + " 条"),
-        h("span", { class: "ks" }, "已自动剥离个人实盘与风控线")
+        h("span", { class: "ks" }, "大盘与主线风控摘要")
       ])
     ]));
 
@@ -1111,9 +1218,11 @@
         h("div", { class: "blk-hd" }, [h("span", { class: "blk-tt" }, "🛡 指数关键位 & 风险提示")]),
         h("div", { class: "blk-bd" }, [
           (rv.index_levels || []).map(function (lv) {
+            var supTxt = (lv.support != null && Number(lv.support) > 0) ? UI.fmt(lv.support, 2) : "—";
+            var resTxt = (lv.resist != null && Number(lv.resist) > 0) ? UI.fmt(lv.resist, 2) : "—";
             return h("div", { class: "mw-cell", style: { marginBottom: "6px" } }, [
               h("span", { class: "k" }, lv.name + " (" + lv.code + ")"),
-              h("span", { class: "v mono" }, "支撑 " + UI.fmt(lv.support, 2) + " ｜ 压力 " + UI.fmt(lv.resist, 2)),
+              h("span", { class: "v mono" }, "支撑 " + supTxt + " ｜ 压力 " + resTxt),
               lv.note ? h("div", { class: "mut", style: { fontSize: "11.5px", marginTop: "2px" } }, lv.note) : null
             ]);
           }),
@@ -1154,8 +1263,15 @@
     if (!box) return;
     UI.clearEl(box);
     if (!appState.a200) {
+      if (appState.failed.a200_state) {
+        renderShardRetry(box, "a200_state", "A200 公开模拟盘数据", renderA200);
+        return;
+      }
       box.appendChild(h("div", { class: "empty" }, "正在按需加载 A200 公开模拟盘数据…"));
-      ensureShard("a200_state").then(renderA200);
+      ensureShard("a200_state").then(function (d) {
+        if (d) renderA200();
+        else renderShardRetry(box, "a200_state", "A200 公开模拟盘数据", renderA200);
+      });
       return;
     }
 
@@ -1337,7 +1453,7 @@
     var pkCnt = 0;
     for (var i = 0; i < modes.length; i++) pkCnt += (modes[i].rows || []).length;
     var ad = (core.auction && core.auction.action_desk) || {};
-    var aucCnt = (ad.main_rows || []).length + (ad.watch_rows || []).length;
+    var aucCnt = (ad.main_force || ad.main_rows || []).length + (ad.ace_watch || ad.watch_rows || []).length;
     var rtCnt = (core.anomalies || []).length;
     var rotCnt = ((core.rotation && core.rotation.leading) || []).length;
 
@@ -1403,11 +1519,21 @@
   }
 
   function silentRefresh(force) {
-    var prevSha = appState.manifest && appState.manifest.shards && appState.manifest.shards.core_live && appState.manifest.shards.core_live.sha8;
+    var prevShards = (appState.manifest && appState.manifest.shards) || {};
     loadManifest().then(function (m) {
-      var nextSha = m && m.shards && m.shards.core_live && m.shards.core_live.sha8;
-      if (!force && prevSha && nextSha === prevSha) return;
-      // 更新高频 core_live，且绝不打断爆竹对局、打开中的 K 线抽屉或搜索框输入
+      var nextShards = (m && m.shards) || {};
+      var prevCoreSha = prevShards.core_live && prevShards.core_live.sha8;
+      var nextCoreSha = nextShards.core_live && nextShards.core_live.sha8;
+      // 同步失效已更新的非 core_live 分片缓存
+      var cacheMap = { sector_pack: "sector", a200_state: "a200", review_pack: "review", kline_pack: "kline" };
+      Object.keys(cacheMap).forEach(function (sn) {
+        var oldS = prevShards[sn] && prevShards[sn].sha8;
+        var newS = nextShards[sn] && nextShards[sn].sha8;
+        if (force || (oldS && newS && oldS !== newS)) {
+          appState[cacheMap[sn]] = null;
+        }
+      });
+      if (!force && prevCoreSha && nextCoreSha === prevCoreSha) return;
       return fetchJson(shardUrl("core_live")).then(function (freshCore) {
         appState.core = freshCore;
         syncHeaderCounts();

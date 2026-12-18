@@ -1,11 +1,11 @@
 /* ============================================================================
- * 8805 实战行情分享版 v2 样式表（华为鸿蒙黑体 + D-DIN PRO 金融数字 · 双主题 · 零外链 · 零毛玻璃）
+ * 实战行情分享版 v2 样式表（华为鸿蒙黑体 + D-DIN PRO 金融数字 · 双主题 · 零外链 · 零毛玻璃）
  * ============================================================================ */
-@font-face{font-family:'HanaHarmonyMed';src:url('../fonts/HarmonyOS_Sans_SC_Medium.woff2?v=1') format('woff2');font-weight:100 549;font-style:normal;font-display:swap;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
-@font-face{font-family:'HanaHarmonyMed';src:url('../fonts/HarmonyOS_Sans_SC_Bold.woff2?v=1') format('woff2');font-weight:550 900;font-style:normal;font-display:swap;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
-@font-face{font-family:'HanaDinMed';src:url('../fonts/D-DIN-PRO-500-Medium.otf?v=1') format('opentype');font-weight:100 449;font-style:normal;font-display:swap;unicode-range:U+0025,U+002B,U+002C-003A;size-adjust:103%;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
-@font-face{font-family:'HanaDinMed';src:url('../fonts/D-DIN-PRO-600-SemiBold.otf?v=1') format('opentype');font-weight:450 599;font-style:normal;font-display:swap;unicode-range:U+0025,U+002B,U+002C-003A;size-adjust:103%;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
-@font-face{font-family:'HanaDinMed';src:url('../fonts/D-DIN-PRO-700-Bold.otf?v=1') format('opentype');font-weight:600 900;font-style:normal;font-display:swap;unicode-range:U+0025,U+002B,U+002C-003A;size-adjust:103%;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
+@font-face{font-family:'ShareHarmonyMed';src:url('../fonts/HarmonyOS_Sans_SC_Medium.woff2?v=1') format('woff2');font-weight:100 549;font-style:normal;font-display:swap;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
+@font-face{font-family:'ShareHarmonyMed';src:url('../fonts/HarmonyOS_Sans_SC_Bold.woff2?v=1') format('woff2');font-weight:550 900;font-style:normal;font-display:swap;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
+@font-face{font-family:'ShareDinMed';src:url('../fonts/D-DIN-PRO-500-Medium.otf?v=1') format('opentype');font-weight:100 449;font-style:normal;font-display:swap;unicode-range:U+0025,U+002B,U+002C-003A;size-adjust:103%;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
+@font-face{font-family:'ShareDinMed';src:url('../fonts/D-DIN-PRO-600-SemiBold.otf?v=1') format('opentype');font-weight:450 599;font-style:normal;font-display:swap;unicode-range:U+0025,U+002B,U+002C-003A;size-adjust:103%;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
+@font-face{font-family:'ShareDinMed';src:url('../fonts/D-DIN-PRO-700-Bold.otf?v=1') format('opentype');font-weight:600 900;font-style:normal;font-display:swap;unicode-range:U+0025,U+002B,U+002C-003A;size-adjust:103%;ascent-override:92%;descent-override:22%;line-gap-override:0%;}
 
 :root,[data-theme="dark"]{
   --bg:#0a0f1e;
@@ -85,17 +85,18 @@
 }
 
 *{box-sizing:border-box}
-html,body{max-width:100%;overflow-x:hidden}
+html,body{max-width:100%;overflow-x:clip}
 body{
   margin:0;
   background:var(--bg);
   color:var(--txt);
-  font:500 13px/1.55 'HanaDinMed','HanaHarmonyMed',"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  font:500 13px/1.55 'ShareDinMed','ShareHarmonyMed',"HarmonyOS Sans SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
   -webkit-font-smoothing:antialiased;
   font-variant-numeric:tabular-nums;
 }
 button,input,select,textarea{font-family:inherit}
-.mono{font-family:'HanaDinMed','HanaHarmonyMed',"HarmonyOS Sans SC",Consolas,ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.mono{font-family:'ShareDinMed','ShareHarmonyMed',"HarmonyOS Sans SC",Consolas,ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.txt-strong{color:var(--txt-strong);font-weight:700}
 .up{color:var(--up)}.dn{color:var(--dn)}.acc{color:var(--acc)}.amber{color:var(--amber)}.orange{color:var(--orange)}.purple{color:var(--purple)}.dim{color:var(--dim)}.mut{color:var(--mut)}
 
 /* ===== 顶栏导航 ===== */

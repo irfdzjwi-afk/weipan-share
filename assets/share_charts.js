@@ -4,7 +4,7 @@
 (function (global) {
   "use strict";
 
-  var FONT_STACK = "'HanaDinMed','HanaHarmonyMed','HarmonyOS Sans SC','Microsoft YaHei UI',sans-serif";
+  var FONT_STACK = "'ShareDinMed','ShareHarmonyMed','HarmonyOS Sans SC','Microsoft YaHei UI',sans-serif";
   var SVG_NS = "http://www.w3.org/2000/svg";
   var _redrawRegistry = [];
   var _globalHooksBound = false;
@@ -88,6 +88,9 @@
   }
 
   function num(v, fb) {
+    if (v === null || v === undefined || v === "" || typeof v === "boolean") {
+      return fb === undefined ? null : fb;
+    }
     var n = Number(v);
     return Number.isFinite(n) ? n : (fb === undefined ? null : fb);
   }
@@ -163,7 +166,9 @@
           var c = _redrawRegistry[i];
           if (c && c.isConnected) {
             alive.push(c);
-            try { if (typeof c._shareRedraw === "function") c._shareRedraw(); } catch (_) {}
+            if (c.offsetParent !== null) {
+              try { if (typeof c._shareRedraw === "function") c._shareRedraw(); } catch (_) {}
+            }
           }
         }
         _redrawRegistry = alive;
@@ -655,6 +660,22 @@
         render();
         if (typeof canvas._sqOpts.onHover === "function") canvas._sqOpts.onHover(null, 0, 0);
       });
+      canvas.addEventListener("touchstart", function (e) {
+        if (!e.touches || !e.touches[0]) return;
+        var list = canvas._sqScreen || [];
+        var rect = canvas.getBoundingClientRect();
+        var mx = e.touches[0].clientX - rect.left, my = e.touches[0].clientY - rect.top;
+        var best = null, bestD = 26;
+        for (var i = 0; i < list.length; i++) {
+          var d = Math.hypot(list[i].sx - mx, list[i].sy - my);
+          if (d < bestD) { bestD = d; best = list[i]; }
+        }
+        hoverPt = best;
+        render();
+        if (typeof canvas._sqOpts.onHover === "function") {
+          canvas._sqOpts.onHover(best ? best.p : null, mx, my);
+        }
+      }, { passive: true });
       canvas.addEventListener("click", function () {
         if (hoverPt && typeof canvas._sqOpts.onSelect === "function") {
           canvas._sqOpts.onSelect(hoverPt.p);
@@ -687,7 +708,8 @@
         var sliceSum = slice.reduce(function (a, b) { return a + Math.max(1, num(b.amt_yi, 1)); }, 0);
         var ratio = sliceSum / Math.max(remTotal, 1);
         if (horizontal) {
-          var stripW = (idx + take >= items.length) ? (w - cursor) : Math.max(36, w * ratio);
+          var remW = Math.max(0, w - cursor);
+          var stripW = (idx + take >= items.length) ? remW : Math.min(remW, Math.max(24, remW * ratio));
           var sy = y;
           for (var i = 0; i < slice.length; i++) {
             var it = slice[i];
@@ -697,7 +719,8 @@
           }
           cursor += stripW;
         } else {
-          var stripH = (idx + take >= items.length) ? (h - cursor) : Math.max(32, h * ratio);
+          var remH = Math.max(0, h - cursor);
+          var stripH = (idx + take >= items.length) ? remH : Math.min(remH, Math.max(24, remH * ratio));
           var sx = x;
           for (var j = 0; j < slice.length; j++) {
             var it2 = slice[j];
@@ -814,7 +837,8 @@
       var avgBreadth = top5.reduce(function (a, s) { return a + num(s.breadth_ma20, 50); }, 0) / top5.length;
       var avgBleed = top5.reduce(function (a, s) { return a + num(s.p_bleed, 0.3); }, 0) / top5.length;
       var ztCnt = num(reg.zt_cnt, 35);
-      var zbRate = num(reg.zb_rate, 35);
+      var zbRaw = num(reg.zb_rate, 35);
+      var zbPct = zbRaw <= 1 ? zbRaw * 100 : zbRaw;
       var liq = 65 + Math.max(-40, Math.min(35, num(reg.shortfall_pct, 0) * 1.5));
 
       var axes = [
@@ -822,7 +846,7 @@
         { k: "趋势广度", v: Math.min(100, Math.max(10, avgBreadth)) },
         { k: "涨停动能", v: Math.min(100, Math.max(10, (ztCnt / 80) * 100)) },
         { k: "增量流动", v: Math.min(100, Math.max(10, liq)) },
-        { k: "封板稳度", v: Math.min(100, Math.max(10, 100 - zbRate)) },
+        { k: "封板稳度", v: Math.min(100, Math.max(10, 100 - zbPct)) },
         { k: "抗抽血力", v: Math.min(100, Math.max(10, (1 - avgBleed) * 100)) }
       ];
 
@@ -904,7 +928,7 @@
         pts.push({ date: "实时", nav: curNav, csi1000_eq_nav: curBm !== null ? curBm : 1.0 });
       }
 
-      var padL = 52, padR = 18, padT = 22, padB = 26;
+      var padL = 52, padR = 26, padT = 22, padB = 26;
       var pw = W - padL - padR, ph = H - padT - padB;
       var vals = [];
       for (var i = 0; i < pts.length; i++) {

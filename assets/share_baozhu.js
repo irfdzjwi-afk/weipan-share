@@ -58,21 +58,22 @@
       var txt = new TextDecoder("utf-8").decode(bytes);
       return JSON.parse(txt);
     } catch (_) {
-      return { code_masked: "***", name: "历史样本", sector: "未知", period: "—", bh_pct: 0 };
+      return { code_masked: "***", name: "历史样本", sector: "未知", period: "—" };
     }
   }
 
   function isLimitSealedUp(bar, prevClose, limitPct) {
     if (!prevClose || prevClose <= 0) return false;
     var pct = ((bar[3] / prevClose) - 1) * 100;
-    // 一字或全天封死涨停：开=高=低=收 且 接近涨停板
-    return (pct >= limitPct - 0.35) && (Math.abs(bar[0] - bar[3]) < 0.02 && Math.abs(bar[2] - bar[3]) < 0.02);
+    // 收盘撮合口径：收盘封死涨停（收=高且触及涨停板）不可买入
+    return (pct >= limitPct - 0.35) && (Math.abs(bar[1] - bar[3]) < 0.02);
   }
 
   function isLimitSealedDown(bar, prevClose, limitPct) {
     if (!prevClose || prevClose <= 0) return false;
     var pct = ((bar[3] / prevClose) - 1) * 100;
-    return (pct <= -(limitPct - 0.35)) && (Math.abs(bar[0] - bar[3]) < 0.02 && Math.abs(bar[1] - bar[3]) < 0.02);
+    // 收盘撮合口径：收盘封死跌停（收=低且触及跌停板）不可卖出
+    return (pct <= -(limitPct - 0.35)) && (Math.abs(bar[2] - bar[3]) < 0.02);
   }
 
   function mount(container, pack) {
@@ -204,22 +205,51 @@
       render();
     }
 
-    function settleRound() {
+    function settleRound(isForcedEnd) {
       if (!state.puzzle || state.finished) return;
-      stopAuto();
-      // 结算日强制按收盘价清算剩余持仓（扣卖出费率）
       var sh = totalShares();
+      var locked = sh - sellableShares();
+      var b = curBar(), pb = prevBar();
+      var sealedDn = pb && isLimitSealedDown(b, pb[3], state.puzzle.limit_pct);
+      // 提前结算严禁穿透 T+1 锁仓或收盘跌停封死！
+      if (!isForcedEnd && sh > 0) {
+        if (locked > 0) {
+          state.toast = "🔒 存在 T+1 锁仓筹码，须推进至少 1 个交易日解锁后方可结算！";
+          render();
+          return;
+        }
+        if (sealedDn) {
+          state.toast = "⚠ 当日跌停封死不可强平，请推进至开板交易日再结算！";
+          render();
+          return;
+        }
+      }
+      stopAuto();
+      // 末日若跌停封死则顺延至后 10 根中首个未封死跌停日收盘平仓
+      var settleIdx = state.barIdx;
+      if (sh > 0 && sealedDn) {
+        for (var k = state.barIdx + 1; k < state.puzzle.bars.length; k++) {
+          settleIdx = k;
+          if (!isLimitSealedDown(state.puzzle.bars[k], state.puzzle.bars[k - 1][3], state.puzzle.limit_pct)) break;
+        }
+        state.barIdx = settleIdx;
+      }
       if (sh > 0) {
-        var px = curBar()[3];
+        var px = state.puzzle.bars[settleIdx][3];
         var gross = sh * px;
         var fee = gross * SELL_FEE_RATE;
         state.cash += (gross - fee);
         state.lots = [];
-        state.markers.push({ idx: state.barIdx, side: "S", price: px });
-        state.logs.unshift("Day " + (state.barIdx + 1) + " 结算自动平仓 " + sh + " 股 @ " + px.toFixed(2));
+        state.markers.push({ idx: settleIdx, side: "S", price: px });
+        state.logs.unshift("Day " + (settleIdx + 1) + " 结算平仓 " + sh + " 股 @ " + px.toFixed(2));
       }
       state.finished = true;
       state.reveal = decodeReveal(state.puzzle.reveal_b64);
+      // 按实际参与区间精确计算同期死拿收益率
+      var c0 = state.puzzle.bars[state.puzzle.warmup - 1][3];
+      var c1 = state.puzzle.bars[state.barIdx][3];
+      state.reveal.bh_pct = c0 > 0 ? Number((((c1 / c0) - 1) * 100).toFixed(2)) : 0;
+
       var retPct = ((state.cash / INIT_ROUND_CASH) - 1) * 100;
       var ptsDelta = Math.round(retPct * 35);
       var prevSolved = profile.solved[state.puzzle.id];
@@ -242,15 +272,11 @@
       if (!state.puzzle || state.finished) return;
       var maxPlayIdx = state.puzzle.warmup + state.puzzle.play - 1;
       if (state.barIdx >= maxPlayIdx) {
-        settleRound();
+        settleRound(true);
         return;
       }
       state.barIdx += 1;
-      state.toast = "";
-      if (state.barIdx >= maxPlayIdx) {
-        settleRound();
-        return;
-      }
+      state.toast = state.barIdx === maxPlayIdx ? "已达最后 1 个交易日，可操作后再次按 Space 或点结算揭晓" : "";
       render();
     }
 
@@ -262,13 +288,14 @@
         return;
       }
       state.autoTimer = setInterval(function () {
-        if (!container.isConnected || state.finished) { stopAuto(); return; }
+        if (!container.isConnected || !container.classList.contains("on") || state.finished) { stopAuto(); return; }
         stepBar();
       }, 650);
       render();
     }
 
     function onKeyDown(e) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (!container.classList.contains("on") || !state.puzzle || state.finished) return;
       var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
       if (tag === "input" || tag === "textarea") return;
@@ -277,7 +304,7 @@
       else if (e.key === "1") { doBuy(0.5); }
       else if (e.key === "s" || e.key === "S") { doSell(1.0); }
       else if (e.key === "2") { doSell(0.5); }
-      else if (e.key === "e" || e.key === "E") { settleRound(); }
+      else if (e.key === "e" || e.key === "E") { settleRound(false); }
     }
     if (!container._bzKeyBound) {
       container._bzKeyBound = true;
@@ -383,14 +410,14 @@
             h("button", { type: "button", class: "tbtn dn-btn", disabled: sellSh < 100, onClick: function () { doSell(1.0); } }, "清仓卖出 (S)"),
             h("button", { type: "button", class: "tbtn on bz-btn-main", onClick: stepBar }, "▶ 推进下一交易日 (Space)"),
             h("button", { type: "button", class: "tbtn", onClick: toggleAuto }, state.autoTimer ? "⏸ 暂停自动" : "⏩ 自动播放"),
-            h("button", { type: "button", class: "tbtn amber-btn", onClick: settleRound }, "🏁 结算揭晓 (E)")
+            h("button", { type: "button", class: "tbtn amber-btn", onClick: function () { settleRound(false); } }, "🏁 结算揭晓 (E)")
           ]));
         } else if (state.reveal) {
           var rv = state.reveal;
           var alpha = retPct - (Number(rv.bh_pct) || 0);
           rightBody.push(h("div", { class: "bz-reveal" }, [
-            h("div", { style: { fontWeight: "800", fontSize: "14px", color: "var(--txt-strong)", marginBottom: "4px" } }, "🎯 真身揭晓：" + rv.name + " (" + rv.code + ")"),
-            h("div", { class: "mut", style: { fontSize: "12px" } }, "行业：" + rv.sector + " · 区间：" + rv.period + " · 形态：" + p.cat),
+            h("div", { style: { fontWeight: "800", fontSize: "14px", color: "var(--txt-strong)", marginBottom: "4px" } }, "🎯 真身揭晓：" + rv.name + " (" + (rv.code_masked || "***") + ")"),
+            h("div", { class: "mut", style: { fontSize: "12px" } }, "行业：" + rv.sector + " · 区间：" + rv.period + " · 预热结构：" + p.cat),
             h("div", { class: "mono", style: { marginTop: "6px", fontSize: "12.5px" } }, [
               "你的收益 ", h("b", { class: UI.signCls(retPct) }, UI.pct(retPct, 2)),
               " ｜ 死拿 ", h("b", { class: UI.signCls(rv.bh_pct) }, UI.pct(rv.bh_pct, 2)),
@@ -421,12 +448,13 @@
 
         container.appendChild(h("div", { class: "bz-arena" }, [leftPane, rightPane]));
 
-        // 渲染 K 线（未结算只给到 barIdx，结算后展开全部含后 10 根）
-        var visibleBars = state.finished ? p.bars : p.bars.slice(0, state.barIdx + 1);
+        // 渲染 K 线（未结算只给到 barIdx，结算后展开至后 10 根）
+        var endVis = state.finished ? Math.min(p.bars.length, state.barIdx + 1 + (p.after || 10)) : (state.barIdx + 1);
+        var visibleBars = p.bars.slice(0, endVis);
         UI.drawKlineCanvas(klCanvas, visibleBars, {
           blind: true,
-          resetView: false,
-          defaultView: 55,
+          resetView: true,
+          defaultView: Math.max(55, endVis),
           markers: state.markers,
           splitIdx: state.finished ? (state.barIdx + 1) : null,
           onHover: function (info) {
@@ -444,8 +472,8 @@
         });
       }
 
-      // 60 题关卡选择墙
-      var cats = ["全部", "连板突破", "缩量低吸", "趋势主升", "分歧洗盘"];
+      // 60 题关卡选择墙（预热形态均严格零前视）
+      var cats = ["全部", "放量突破", "缩量回踩", "多头趋势", "震荡蓄势"];
       var filterBar = h("div", { class: "subtabs" }, cats.map(function (c) {
         return h("button", {
           type: "button",
