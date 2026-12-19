@@ -8,6 +8,44 @@
   var h = UI.h;
   var TABS = ["picks", "auction", "realtime", "hotmoney", "rotation", "picking", "review", "a200", "baozhu"];
 
+  var STRATEGY_PLAIN_NAMES = {
+    right_leg: "早盘竞价打板（连板接力）",
+    vcp_flow: "牛市横盘·主力连买潜伏",
+    prince_right: "低位双踩·首板强攻",
+    micro5t: "连洗五日·特大单低吸",
+    ev_r106_hsl_bu_0192: "活跃市·放量主力首板",
+    ev_r1257_struct_0010: "活跃市·强势换手首板",
+    ev_r43_left_s_0013: "极寒冰点·急跌超卖反抽",
+    ev_r1417_ice_de_0225: "极寒冰点·急跌超卖反抽(2)",
+    ev_r693_right__0161: "极寒冰点·强势换手首板",
+    ev_r143_prince_0207: "多头市·双踩缩量潜伏",
+    ev_r693_ken_sh_0237: "多头急杀·强势股回调低吸",
+    ev_r105_probe__0052: "冰点抗跌·跳空缺口低吸",
+    TAIL_R4: "尾盘·双创深蹲错杀反抽",
+    TAIL_R3: "尾盘·双创大阳次日反杀",
+    TAIL_H5: "尾盘·科创小盘缩量新高",
+    TAIL_H2: "尾盘·创业板首板缩量阴洗",
+    M1: "主线核心接力池",
+    M2: "主线中军趋势池",
+    M3: "双创弹性尾盘池",
+    M0: "机动风控现金",
+  };
+  var EV_FAMILY_CN = {
+    hsl_bu: "放量主力首板", struct: "强势换手首板", left_s: "冰点急跌反抽", ice_de: "冰点急跌反抽",
+    ken_sh: "强势股回调低吸", probe: "跳空缺口低吸", prince: "双踩缩量潜伏", right: "强势首板接力",
+  };
+  function humanizeStrategyTag(raw) {
+    var k = String(raw || "").trim();
+    if (!k) return "";
+    if (Object.prototype.hasOwnProperty.call(STRATEGY_PLAIN_NAMES, k)) return STRATEGY_PLAIN_NAMES[k];
+    var m = k.match(/^ev_r(\d+)_([a-z0-9_]+?)_+(\d+)$/);
+    if (m) {
+      var fam = m[2].replace(/_+$/, "");
+      return (EV_FAMILY_CN[fam] || "进化选股模型") + "(进化第" + m[1] + "代)";
+    }
+    return k;
+  }
+
   var appState = {
     tab: "picks",
     manifest: null,
@@ -406,8 +444,8 @@
     }, "📋 复制代码");
     return h("div", { class: "pcard is-tail" }, [
       h("div", { class: "pch" }, [
-        stockTrigger(c6, c.name || c6, (c.strategy_title || "尾盘王牌") + (reasons ? (" · " + reasons) : "")),
-        h("span", { class: "sb watch" }, c.strategy_title || c.strategy_tag || "尾盘王牌"),
+        stockTrigger(c6, c.name || c6, (humanizeStrategyTag(c.strategy_tag) || c.strategy_title || "尾盘王牌") + (reasons ? (" · " + reasons) : "")),
+        h("span", { class: "sb watch" }, humanizeStrategyTag(c.strategy_tag) || c.strategy_title || "尾盘王牌"),
         c.double_hit ? h("span", { class: "sb main" }, "双王牌共振") : null,
         c.sw_industry ? h("span", { class: "sb mut" }, c.sw_industry) : null
       ]),
@@ -530,10 +568,10 @@
     // 战区 3：14:40-14:55 尾盘黄金窗口正向雷达
     var trMeta = b.tailMeta || {};
     var ac = trMeta.ace_counts || {};
-    var aceStr = "R4:" + (ac.TAIL_R4 || 0) + " · R3:" + (ac.TAIL_R3 || 0) + " · H5:" + (ac.TAIL_H5 || 0) + " · H2:" + (ac.TAIL_H2 || 0);
+    var aceStr = "深蹲反抽:" + (ac.TAIL_R4 || 0) + " · 大阳反杀:" + (ac.TAIL_R3 || 0) + " · 科创新高:" + (ac.TAIL_H5 || 0) + " · 创业阴洗:" + (ac.TAIL_H2 || 0);
     var z3Children = [
       h("div", { class: "blk-hd" }, [
-        h("span", { class: "blk-tt" }, "🌇 14:40–14:55 尾盘黄金窗口正向雷达（R4 / R3 / H5 / H2）"),
+        h("span", { class: "blk-tt" }, "🌇 14:40–14:55 尾盘黄金窗口正向雷达（双创四大王牌）"),
         h("span", { class: "sb watch mono" }, b.tailCount + " 只命中 · " + aceStr),
         trMeta.scanned_at ? h("span", { class: "sb mut mono", style: { marginLeft: "auto" } }, "扫描 " + String(trMeta.scanned_at).slice(-8)) : null
       ])
@@ -550,7 +588,7 @@
       z3Children.push(h("details", { class: "picks-fold" }, [
         h("summary", null, "查看差一点达标的尾盘近线观察 (" + b.tailNear.length + " 只)"),
         h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" } }, b.tailNear.map(function (n) {
-          return stockPill(n.code, (n.name || n.code) + " (" + UI.pct(n.pct, 1) + ")", (n.near_ace || "") + " " + (n.gap_note || ""));
+          return stockPill(n.code, (n.name || n.code) + " (" + UI.pct(n.pct, 1) + ")", humanizeStrategyTag(n.near_ace || "") + " " + (n.gap_note || ""));
         }))
       ]));
     }
@@ -1925,10 +1963,12 @@
             h("th", null, "浮盈(元)"), h("th", null, "市值")
           ])),
           h("tbody", null, positions.map(function (pos) {
-            return h("tr", null, [
-              h("td", null, stockTrigger(pos.code, pos.name, "A200 公开模拟持仓 · " + (pos.strategy_tag || pos.pool))),
-              h("td", { class: "mut" }, pos.pool || "—"),
-              h("td", { class: "mut" }, pos.strategy_tag || "—"),
+              var tagCn = humanizeStrategyTag(pos.strategy_tag || pos.pool);
+              var poolCn = humanizeStrategyTag(pos.pool || "") || "—";
+              return h("tr", null, [
+              h("td", null, stockTrigger(pos.code, pos.name, "A200 公开模拟持仓 · " + tagCn)),
+              h("td", { class: "mut" }, poolCn),
+              h("td", { class: "mut" }, humanizeStrategyTag(pos.strategy_tag) || "—"),
               h("td", { class: "mono dim" }, pos.buy_date || "—"),
               h("td", { class: "mono" }, UI.fmt(pos.avg_cost, 2) + " / " + UI.fmt(pos.last_price, 2)),
               h("td", { class: "mono " + UI.signCls(pos.unrealized_pct), style: { fontWeight: "800" } }, UI.pct(pos.unrealized_pct, 2)),
