@@ -6,14 +6,15 @@
 
   var UI = global.ShareUI;
   var h = UI.h;
-  var TABS = ["auction", "realtime", "rotation", "picking", "review", "a200", "baozhu"];
+  var TABS = ["picks", "auction", "realtime", "hotmoney", "rotation", "picking", "review", "a200", "baozhu"];
 
   var appState = {
-    tab: "picking",
+    tab: "picks",
     manifest: null,
     core: null,
     sector: null,
     a200: null,
+    hotmoney: null,
     review: null,
     kline: null,
     baozhu: null,
@@ -26,6 +27,12 @@
     // 实时页状态
     rtAnomCat: "all",
     rtOnly500: true,
+    // 游资近5日风评状态
+    hmHideQuant: true,
+    hmTactic: "all",
+    hmRisk: "all",
+    hmSearch: "",
+    hmExpanded: {},
     // 板块页状态
     rotSub: "clusters", // clusters | quadrants | matrix
     rotZone: "leading",
@@ -67,6 +74,7 @@
       core_live: "core",
       sector_pack: "sector",
       a200_state: "a200",
+      hotmoney_pack: "hotmoney",
       review_pack: "review",
       kline_pack: "kline",
       baozhu_pack: "baozhu"
@@ -170,7 +178,7 @@
       h("button", {
         type: "button",
         class: "tbtn kpi-toggle",
-        onClick: function () { appState.pkWindOpen = !appState.pkWindOpen; renderPicking(); }
+        onClick: function () { appState.pkWindOpen = !appState.pkWindOpen; renderActiveTab(); }
       }, appState.pkWindOpen ? "收起风向详卡 ▲" : "展开风向详卡 ▼")
     ]);
 
@@ -295,6 +303,560 @@
     });
   }
 
+  function copyCodeQuick(code6, btnEl) {
+    if (!code6 || !navigator.clipboard || !navigator.clipboard.writeText) return;
+    navigator.clipboard.writeText(code6).then(function () {
+      if (!btnEl) return;
+      var old = btnEl.textContent;
+      btnEl.textContent = "✓ 已复制";
+      setTimeout(function () { btnEl.textContent = old; }, 1200);
+    }).catch(function () {});
+  }
+
+  function extractPicksBuckets(core) {
+    var modes = (core && core.modes) || [];
+    var mainModes = [];
+    var acePositiveModes = [];
+    var tier2Modes = [];
+    var emptyModes = [];
+    for (var i = 0; i < modes.length; i++) {
+      var m = modes[i];
+      if (!m || typeof m !== "object") continue;
+      var rows = Array.isArray(m.rows) ? m.rows : [];
+      var tier = String(m.tier || "").toLowerCase();
+      if (tier === "main") {
+        mainModes.push({ m: m, rows: rows });
+      } else if (rows.length === 0) {
+        emptyModes.push(m);
+      } else if (tier === "ace_watch" || tier === "ace" || m.ace_positive) {
+        acePositiveModes.push({ m: m, rows: rows });
+      } else {
+        tier2Modes.push({ m: m, rows: rows });
+      }
+    }
+    var mainCount = 0;
+    for (var a = 0; a < mainModes.length; a++) mainCount += mainModes[a].rows.length;
+    var openAceCount = 0;
+    for (var b = 0; b < acePositiveModes.length; b++) openAceCount += acePositiveModes[b].rows.length;
+    var tr = (core && core.tail_radar) || {};
+    var tailCands = Array.isArray(tr.candidates) ? tr.candidates : [];
+    var tailNear = Array.isArray(tr.near_misses) ? tr.near_misses : [];
+    return {
+      mainModes: mainModes,
+      acePositiveModes: acePositiveModes,
+      tier2Modes: tier2Modes,
+      emptyModes: emptyModes,
+      mainCount: mainCount,
+      openAceCount: openAceCount,
+      tailMeta: tr,
+      tailCands: tailCands,
+      tailNear: tailNear,
+      tailCount: tailCands.length,
+      totalCount: mainCount + openAceCount + tailCands.length
+    };
+  }
+
+  function buildPicksModeCard(m, r, cardCls) {
+    var c6 = UI.normCode6(r.code);
+    var pctVal = r.pct_chg != null ? Number(r.pct_chg) : (r.pct != null ? Number(r.pct) : null);
+    var pxVal = r.close != null ? r.close : r.price;
+    var copyBtn = h("button", {
+      type: "button",
+      class: "tbtn",
+      onClick: function () { copyCodeQuick(c6, copyBtn); }
+    }, "📋 复制代码");
+    return h("div", { class: "pcard " + cardCls }, [
+      h("div", { class: "pch" }, [
+        stockTrigger(c6, r.name || c6, (m.name || "") + (r.why ? (" · " + r.why) : "")),
+        h("span", { class: "sb " + (cardCls === "is-main" ? "main" : "ok") }, m.name || m.id || ""),
+        m.schedule ? h("span", { class: "sb watch" }, m.schedule) : null
+      ]),
+      h("div", { class: "pmetrics mono" }, [
+        h("span", { class: "pprice " + UI.signCls(pctVal) }, UI.fmt(pxVal, 2)),
+        h("span", { class: UI.signCls(pctVal) }, UI.pct(pctVal, 2)),
+        r.mv_yi != null ? h("span", { class: "mut" }, "市值 " + UI.fmt(r.mv_yi, 1) + "亿") : null,
+        r.turnover_pct != null ? h("span", { class: "mut" }, "换手 " + UI.fmt(r.turnover_pct, 2) + "%") : null,
+        r.sw_board ? h("span", { class: "sb mut" }, r.sw_board) : null
+      ]),
+      r.sub_leg ? h("div", null, [h("span", { class: "sb ok" }, r.sub_leg)]) : null,
+      r.why ? h("div", { class: "pwhy" }, r.why) : null,
+      r.plan || m.discipline ? h("div", { class: "pplan" }, "纪律：" + (r.plan || m.discipline)) : null,
+      h("div", { class: "pcard-acts" }, [
+        h("button", {
+          type: "button",
+          class: "tbtn",
+          onClick: function () { openKlineDrawer(c6, r.name || c6, m.name || ""); }
+        }, "📈 看60日K线"),
+        copyBtn
+      ])
+    ]);
+  }
+
+  function buildPicksTailCard(c) {
+    var c6 = UI.normCode6(c.code);
+    var pit = c.pit_5y || {};
+    var pitTxt = pit.n ? (
+      "5年真PIT(" + pit.n + "笔): 次日红盘 " + UI.fmt(pit.p_gt0, 1) + "% · 冲高>=3% " + UI.fmt(pit.p_ge3, 1) + "% · 均最高 +" + UI.fmt(pit.mean_high, 2) + "%"
+    ) : "";
+    var reasons = Array.isArray(c.reasons) ? c.reasons.join("；") : "";
+    var copyBtn = h("button", {
+      type: "button",
+      class: "tbtn",
+      onClick: function () { copyCodeQuick(c6, copyBtn); }
+    }, "📋 复制代码");
+    return h("div", { class: "pcard is-tail" }, [
+      h("div", { class: "pch" }, [
+        stockTrigger(c6, c.name || c6, (c.strategy_title || "尾盘王牌") + (reasons ? (" · " + reasons) : "")),
+        h("span", { class: "sb watch" }, c.strategy_title || c.strategy_tag || "尾盘王牌"),
+        c.double_hit ? h("span", { class: "sb main" }, "双王牌共振") : null,
+        c.sw_industry ? h("span", { class: "sb mut" }, c.sw_industry) : null
+      ]),
+      h("div", { class: "pmetrics mono" }, [
+        h("span", { class: "pprice " + UI.signCls(c.pct) }, UI.fmt(c.price, 2)),
+        h("span", { class: UI.signCls(c.pct) }, UI.pct(c.pct, 2)),
+        c.vs_vwap_pct != null ? h("span", { class: "mut" }, "距均价 " + UI.pct(c.vs_vwap_pct, 2)) : null,
+        c.total_mcap_yi != null ? h("span", { class: "mut" }, "总市值 " + UI.fmt(c.total_mcap_yi, 1) + "亿") : null,
+        c.amt_proj_yi != null ? h("span", { class: "mut" }, "预估额 " + UI.fmt(c.amt_proj_yi, 1) + "亿") : null
+      ]),
+      reasons ? h("div", { class: "pwhy" }, reasons) : null,
+      pitTxt ? h("div", { class: "pit-box mono" }, pitTxt) : null,
+      c.buy_upper != null ? h("div", { class: "pplan mono" }, "2%笼子参考买上限 <=" + UI.fmt(c.buy_upper, 2) + (c.vr5_proj != null ? (" · 量比 " + UI.fmt(c.vr5_proj, 2) + "x") : "")) : null,
+      h("div", { class: "pcard-acts" }, [
+        h("button", {
+          type: "button",
+          class: "tbtn",
+          onClick: function () { openKlineDrawer(c6, c.name || c6, c.strategy_title || "尾盘雷达"); }
+        }, "📈 看60日K线"),
+        copyBtn
+      ])
+    ]);
+  }
+
+  /* ==================== TAB 0: 🎯 今日精选（三时段一屏直出） ==================== */
+  function renderPicks() {
+    var box = document.getElementById("page-picks");
+    if (!box) return;
+    var core = appState.core;
+    if (!core) {
+      UI.clearEl(box);
+      box.appendChild(h("div", { class: "empty" }, "正在汇总今日三时段正向精选标的…"));
+      return;
+    }
+    UI.clearEl(box);
+    var b = extractPicksBuckets(core);
+    var gate = core.market_gate || {};
+    var verdict = (core.market_wind && core.market_wind.verdict) || {};
+
+    box.appendChild(buildWindHero(core));
+
+    // 顶部总控概览条
+    box.appendChild(h("div", { class: "blk" }, [
+      h("div", { class: "blk-hd" }, [
+        h("span", { class: "blk-tt" }, "🎯 今日正向精选标的（三时段一屏直出 · 只读脱敏）"),
+        gate.label ? h("span", { class: "sb " + (gate.gate_open ? "ok" : "err") }, gate.label) : null,
+        verdict.label ? h("span", { class: "sb watch" }, ((verdict.lamp || "") + " " + verdict.label).trim()) : null,
+        h("span", { class: "sb mut mono" }, "早盘主力 " + b.mainCount + " · 开盘王牌 " + b.openAceCount + " · 尾盘雷达 " + b.tailCount),
+        h("button", {
+          type: "button",
+          class: "tbtn",
+          style: { marginLeft: "auto" },
+          onClick: function () { switchTab("picking", true, "cards"); }
+        }, "查看全量 12 模式 →")
+      ])
+    ]));
+
+    // 战区 1：09:26 早盘竞价打板
+    var z1Body = b.mainCount === 0
+      ? h("div", { class: "empty" }, (b.mainModes[0] && b.mainModes[0].m && b.mainModes[0].m.empty_msg) || "今日 09:26 竞价打板无新公开出手标的 · 严格管住手")
+      : h("div", { class: "pro-grid" }, (function () {
+          var cards = [];
+          for (var i = 0; i < b.mainModes.length; i++) {
+            for (var j = 0; j < b.mainModes[i].rows.length; j++) {
+              cards.push(buildPicksModeCard(b.mainModes[i].m, b.mainModes[i].rows[j], "is-main"));
+            }
+          }
+          return cards;
+        })());
+    box.appendChild(h("div", { class: "blk" }, [
+      h("div", { class: "blk-hd" }, [
+        h("span", { class: "blk-tt" }, "🌅 09:26 早盘竞价打板（唯一一线主力）"),
+        h("span", { class: "sb " + (b.mainCount > 0 ? "main" : "mut") + " mono" }, b.mainCount + " 只")
+      ]),
+      z1Body
+    ]));
+
+    // 战区 2：09:25 / 09:31 开盘正向王牌
+    var z2Children = [
+      h("div", { class: "blk-hd" }, [
+        h("span", { class: "blk-tt" }, "☀️ 09:25 / 09:31 开盘正向王牌（已自动筛除空仓与假高胜率）"),
+        h("span", { class: "sb ok mono" }, b.openAceCount + " 只实出票")
+      ])
+    ];
+    if (b.openAceCount === 0) {
+      z2Children.push(h("div", { class: "empty" }, "今日开盘王牌观察池暂无达标信号"));
+    } else {
+      var aceCards = [];
+      for (var ai = 0; ai < b.acePositiveModes.length; ai++) {
+        for (var aj = 0; aj < b.acePositiveModes[ai].rows.length; aj++) {
+          aceCards.push(buildPicksModeCard(b.acePositiveModes[ai].m, b.acePositiveModes[ai].rows[aj], "is-ace"));
+        }
+      }
+      z2Children.push(h("div", { class: "pro-grid" }, aceCards));
+    }
+    if (b.tier2Modes.length || b.emptyModes.length) {
+      var t2Cnt = 0;
+      for (var ti = 0; ti < b.tier2Modes.length; ti++) t2Cnt += b.tier2Modes[ti].rows.length;
+      var foldChildren = [
+        h("summary", null, "展开二线重叠腿 (" + t2Cnt + " 只) 与今日空仓待机模式 (" + b.emptyModes.length + " 个)")
+      ];
+      if (t2Cnt > 0) {
+        var t2Cards = [];
+        for (var t2i = 0; t2i < b.tier2Modes.length; t2i++) {
+          for (var t2j = 0; t2j < b.tier2Modes[t2i].rows.length; t2j++) {
+            t2Cards.push(buildPicksModeCard(b.tier2Modes[t2i].m, b.tier2Modes[t2i].rows[t2j], "is-ace"));
+          }
+        }
+        foldChildren.push(h("div", { class: "pro-grid", style: { padding: "10px 0 4px" } }, t2Cards));
+      }
+      if (b.emptyModes.length) {
+        foldChildren.push(h("div", { class: "pwhy", style: { marginTop: "6px" } },
+          "空仓待机：" + b.emptyModes.map(function (em) { return em.name || em.id; }).join(" / ")
+        ));
+      }
+      z2Children.push(h("details", { class: "picks-fold" }, foldChildren));
+    }
+    box.appendChild(h("div", { class: "blk" }, z2Children));
+
+    // 战区 3：14:40-14:55 尾盘黄金窗口正向雷达
+    var trMeta = b.tailMeta || {};
+    var ac = trMeta.ace_counts || {};
+    var aceStr = "R4:" + (ac.TAIL_R4 || 0) + " · R3:" + (ac.TAIL_R3 || 0) + " · H5:" + (ac.TAIL_H5 || 0) + " · H2:" + (ac.TAIL_H2 || 0);
+    var z3Children = [
+      h("div", { class: "blk-hd" }, [
+        h("span", { class: "blk-tt" }, "🌇 14:40–14:55 尾盘黄金窗口正向雷达（R4 / R3 / H5 / H2）"),
+        h("span", { class: "sb watch mono" }, b.tailCount + " 只命中 · " + aceStr),
+        trMeta.scanned_at ? h("span", { class: "sb mut mono", style: { marginLeft: "auto" } }, "扫描 " + String(trMeta.scanned_at).slice(-8)) : null
+      ])
+    ];
+    if (trMeta.window_tip) {
+      z3Children.push(h("div", { class: "blk-bd mut", style: { borderBottom: "1px solid var(--line-soft)", fontSize: "11.5px" } }, "⏰ " + trMeta.window_tip));
+    }
+    if (b.tailCount === 0) {
+      z3Children.push(h("div", { class: "empty" }, "当前暂无尾盘达标标的（14:40–14:55 窗口内将自动锁定命中）"));
+    } else {
+      z3Children.push(h("div", { class: "pro-grid" }, b.tailCands.map(buildPicksTailCard)));
+    }
+    if (b.tailNear.length) {
+      z3Children.push(h("details", { class: "picks-fold" }, [
+        h("summary", null, "查看差一点达标的尾盘近线观察 (" + b.tailNear.length + " 只)"),
+        h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" } }, b.tailNear.map(function (n) {
+          return stockPill(n.code, (n.name || n.code) + " (" + UI.pct(n.pct, 1) + ")", (n.near_ace || "") + " " + (n.gap_note || ""));
+        }))
+      ]));
+    }
+    box.appendChild(h("div", { class: "blk" }, z3Children));
+  }
+
+  /* ==================== TAB: 🔥 游资龙虎 · 近5日风评（公开龙虎榜脱敏只读） ==================== */
+  function hmGradeCls(g) {
+    var k = String(g || "").toUpperCase();
+    if (k === "S") return "g-s";
+    if (k === "A") return "g-a";
+    if (k === "B") return "g-b";
+    if (k === "C") return "g-c";
+    return "g-d";
+  }
+
+  function hmRiskCls(lv) {
+    var s = String(lv || "");
+    if (s.indexOf("无硬雷") >= 0) return "r-ok";
+    if (s.indexOf("极危") >= 0) return "r-ban";
+    if (s.indexOf("高危") >= 0) return "r-hi";
+    return "r-mid";
+  }
+
+  function fmtWan(v) {
+    if (v === null || v === undefined || !isFinite(Number(v))) return "—";
+    var n = Number(v);
+    var sign = n > 0 ? "+" : (n < 0 ? "-" : "");
+    var abs = Math.abs(n);
+    if (abs >= 10000) return sign + (abs / 10000).toFixed(2) + "亿";
+    return sign + abs.toFixed(0) + "万";
+  }
+
+  function renderHotmoney() {
+    var box = document.getElementById("page-hotmoney");
+    if (!box) return;
+    if (!appState.hotmoney) {
+      UI.clearEl(box);
+      box.appendChild(h("div", { class: "empty" }, "正在加载公开龙虎榜「近5日游资风评」雷达…"));
+      ensureShard("hotmoney_pack").then(function (d) {
+        syncHeaderCounts();
+        if (d) renderHotmoney();
+        else renderShardRetry(box, "hotmoney_pack", "游资近5日风评", renderHotmoney);
+      });
+      return;
+    }
+    var hm = appState.hotmoney;
+    if (!hm.ready) {
+      UI.clearEl(box);
+      box.appendChild(h("div", { class: "empty" }, "当前暂无最新游资近5日风评数据，请稍后刷新"));
+      return;
+    }
+
+    var bodyHost = document.getElementById("hmBodyHost");
+    if (!bodyHost || !box.contains(bodyHost)) {
+      UI.clearEl(box);
+      var topHost = h("div", { id: "hmTopHost" });
+      var inp = h("input", {
+        type: "search",
+        id: "hmSearchInput",
+        class: "sinp",
+        placeholder: "搜代码 / 名称 / 行业 / 席位…",
+        value: appState.hmSearch,
+        style: { marginLeft: "auto" },
+        onInput: function (e) { appState.hmSearch = e.target.value; renderHotmoneyTable(); }
+      });
+      var toolBar = h("div", { class: "subtabs", id: "hmToolBar" }, [
+        h("button", {
+          type: "button",
+          id: "hmQuantBtn",
+          class: "tbtn" + (appState.hmHideQuant ? " on" : ""),
+          onClick: function () { appState.hmHideQuant = !appState.hmHideQuant; renderHotmoneyTable(); }
+        }, appState.hmHideQuant ? "✓ 已滤纯高T量化" : "显示全部(含高T量化)"),
+        h("button", { type: "button", class: "tbtn", dataset: { hmrisk: "all" }, onClick: function () { appState.hmRisk = "all"; renderHotmoneyTable(); } }, "全部排雷档"),
+        h("button", { type: "button", class: "tbtn", dataset: { hmrisk: "无硬雷" }, onClick: function () { appState.hmRisk = "无硬雷"; renderHotmoneyTable(); } }, "无硬雷"),
+        h("button", { type: "button", class: "tbtn", dataset: { hmrisk: "博弈高波动" }, onClick: function () { appState.hmRisk = "博弈高波动"; renderHotmoneyTable(); } }, "博弈高波动"),
+        h("button", { type: "button", class: "tbtn", dataset: { hmrisk: "高危排雷" }, onClick: function () { appState.hmRisk = "高危排雷"; renderHotmoneyTable(); } }, "高危排雷"),
+        h("button", { type: "button", class: "tbtn", dataset: { hmrisk: "极危禁碰" }, onClick: function () { appState.hmRisk = "极危禁碰"; renderHotmoneyTable(); } }, "极危禁碰"),
+        inp
+      ]);
+      bodyHost = h("div", { id: "hmBodyHost" });
+      box.appendChild(topHost);
+      box.appendChild(toolBar);
+      box.appendChild(bodyHost);
+    }
+
+    // 渲染顶部：市场温度基准 + 五大手法评级筛选条
+    var topHostEl = document.getElementById("hmTopHost");
+    if (topHostEl) {
+      UI.clearEl(topHostEl);
+      var mb = hm.market_benchmark || {};
+      var wins = mb.windows || {};
+      var winCards = [
+        ["5d", "近5日"],
+        ["10d", "近10日"],
+        ["20d", "近20日"],
+        ["44d", "近44日"]
+      ].map(function (pair) {
+        var w = wins[pair[0]];
+        if (!w) return null;
+        return h("div", { class: "mw-cell" }, [
+          h("div", { style: { display: "flex", alignItems: "center", gap: "6px", marginBottom: "3px" } }, [
+            h("span", { class: "k", style: { margin: "0" } }, pair[1] + " (" + w.n + "笔)"),
+            h("span", { class: "hm-grade " + hmGradeCls(w.grade) }, w.grade || "—"),
+            h("span", { class: "mono mut", style: { fontSize: "11px", marginLeft: "auto" } }, UI.fmt(w.score, 1) + "分")
+          ]),
+          h("div", { class: "mono", style: { fontSize: "11.5px" } }, [
+            "次日 ", h("b", { class: UI.signCls(w.avg_d1_cl) }, UI.pct(w.avg_d1_cl, 2)),
+            " · 冲高 ", h("b", { class: "up" }, UI.pct(w.avg_d1_hi, 2)),
+            " · 杀猪 ", h("b", null, UI.fmt(w.kill_pig_rate, 1) + "%")
+          ])
+        ]);
+      }).filter(Boolean);
+
+      var sum = hm.summary || {};
+      var winDates = hm.entry_window_dates || [];
+      topHostEl.appendChild(h("div", { class: "blk" }, [
+        h("div", { class: "blk-hd" }, [
+          h("span", { class: "blk-tt" }, "🔥 游资龙虎 · 近5日风评雷达（公开龙虎榜 · <500亿 · 剔拉萨）"),
+          mb.regime ? h("span", { class: "sb watch" }, mb.regime) : null,
+          h("span", { class: "sb mut mono" }, "窗口 " + (winDates.length ? (winDates[0] + "–" + winDates[winDates.length - 1]) : (hm.as_of || ""))),
+          h("span", { class: "sb acc mono", style: { marginLeft: "auto" } }, "近5日 " + (sum.n_recent_stocks || 0) + " 股 · 非高T " + (sum.n_clean_non_quant || 0) + " 股")
+        ]),
+        h("div", { class: "blk-bd" }, [
+          h("div", { class: "mw-grid" }, winCards)
+        ])
+      ]));
+
+      var tactics = hm.tactic_grades || [];
+      if (tactics.length) {
+        var tCards = [
+          h("button", {
+            type: "button",
+            class: "hm-tactic-card" + (appState.hmTactic === "all" ? " on" : ""),
+            onClick: function () { appState.hmTactic = "all"; renderHotmoney(); }
+          }, [
+            h("div", { style: { display: "flex", alignItems: "center", gap: "6px" } }, [
+              h("b", null, "全部手法"),
+              h("span", { class: "sb acc mono", style: { marginLeft: "auto" } }, (hm.recent_entry_stocks || []).length + "股")
+            ]),
+            h("div", { class: "mut", style: { fontSize: "11px" } }, "点击右侧手法卡按赚钱效应一键筛选")
+          ])
+        ];
+        tactics.forEach(function (tg) {
+          tCards.push(h("button", {
+            type: "button",
+            class: "hm-tactic-card" + (appState.hmTactic === tg.tactic ? " on" : ""),
+            onClick: function () {
+              appState.hmTactic = (appState.hmTactic === tg.tactic) ? "all" : tg.tactic;
+              renderHotmoney();
+            }
+          }, [
+            h("div", { style: { display: "flex", alignItems: "center", gap: "6px" } }, [
+              h("span", { class: "hm-grade " + hmGradeCls(tg.grade) }, tg.grade || "—"),
+              h("b", { style: { color: "var(--txt-strong)" } }, tg.tactic),
+              h("span", { class: "mono mut", style: { marginLeft: "auto", fontSize: "11px" } }, UI.fmt(tg.score, 1) + "分 · n=" + tg.n)
+            ]),
+            h("div", { class: "mono", style: { fontSize: "11px" } }, [
+              "均盈 ", h("b", { class: UI.signCls(tg.avg_d1_cl) }, UI.pct(tg.avg_d1_cl, 2)),
+              " · 冲高 ", h("b", { class: "up" }, UI.pct(tg.avg_d1_hi, 2)),
+              " · 胜 ", h("b", null, UI.fmt(tg.win_rate, 0) + "%")
+            ])
+          ]));
+        });
+        topHostEl.appendChild(h("div", { class: "blk" }, [
+          h("div", { class: "blk-hd" }, [
+            h("span", { class: "blk-tt" }, "🎯 五大游资手法 · 近5日赚钱效应评级（点击筛选）"),
+            appState.hmTactic !== "all" ? h("span", { class: "sb acc" }, "当前筛选：" + appState.hmTactic) : null
+          ]),
+          h("div", { class: "hm-tactic-grid" }, tCards)
+        ]));
+      }
+    }
+
+    renderHotmoneyTable();
+  }
+
+  function renderHotmoneyTable() {
+    var box = document.getElementById("hmBodyHost");
+    var hm = appState.hotmoney;
+    if (!box || !hm) return;
+    UI.clearEl(box);
+
+    var qBtn = document.getElementById("hmQuantBtn");
+    if (qBtn) {
+      qBtn.classList.toggle("on", appState.hmHideQuant);
+      qBtn.textContent = appState.hmHideQuant ? "✓ 已滤纯高T量化" : "显示全部(含高T量化)";
+    }
+    var rBtns = document.querySelectorAll("#hmToolBar [data-hmrisk]");
+    for (var i = 0; i < rBtns.length; i++) {
+      rBtns[i].classList.toggle("on", rBtns[i].getAttribute("data-hmrisk") === appState.hmRisk);
+    }
+
+    var kw = String(appState.hmSearch || "").trim().toLowerCase();
+    var rows = (hm.recent_entry_stocks || []).filter(function (s) {
+      if (appState.hmHideQuant && s.all_high_t_quant) return false;
+      if (appState.hmTactic !== "all" && s.main_tactic !== appState.hmTactic) return false;
+      if (appState.hmRisk !== "all" && String(s.risk_level || "").indexOf(appState.hmRisk) < 0) return false;
+      if (kw) {
+        var hay = (s.code + " " + s.name + " " + s.sw_industry + " " + s.main_tactic + " " +
+          (s.entries || []).map(function (e) { return e.seat + " " + e.hm_name; }).join(" ")).toLowerCase();
+        if (hay.indexOf(kw) < 0) return false;
+      }
+      return true;
+    });
+
+    if (!rows.length) {
+      box.appendChild(h("div", { class: "blk" }, [
+        h("div", { class: "empty" }, "当前筛选条件下暂无游资进场标的（可尝试切换手法或关闭「已滤纯高T量化」）"),
+        hm.honest_note ? h("div", { class: "hm-note" }, "ℹ️ " + hm.honest_note) : null
+      ]));
+      return;
+    }
+
+    var tbodyRows = [];
+    rows.forEach(function (s) {
+      var expanded = Boolean(appState.hmExpanded[s.code]);
+      var reasonsTxt = (s.risk_reasons || []).slice(0, 3).join(" · ");
+      var tr = h("tr", {
+        style: { cursor: "pointer" },
+        onClick: function () {
+          appState.hmExpanded[s.code] = !appState.hmExpanded[s.code];
+          renderHotmoneyTable();
+        }
+      }, [
+        h("td", null, [
+          h("div", { style: { display: "flex", alignItems: "center", gap: "5px" } }, [
+            h("span", { class: "dim mono", style: { fontSize: "10px" } }, expanded ? "▾" : "▸"),
+            stockTrigger(s.code, s.name, "游资风评 · " + s.main_tactic + "(" + s.main_tactic_grade_loo + ") · " + s.risk_level),
+            s.latest_board_tag && s.latest_board_tag !== "非板" ? h("span", { class: "sb main" }, s.latest_board_tag) : null
+          ]),
+          h("div", { class: "dim mono", style: { fontSize: "10.5px", paddingLeft: "14px" } },
+            (s.sw_industry || "—") + " · " + (s.pit_mv_yi != null ? (UI.fmt(s.pit_mv_yi, 1) + "亿") : "—") + " · 末现 " + (s.latest_entry_date || "").slice(-4)
+          )
+        ]),
+        h("td", null, [
+          h("div", { style: { display: "flex", alignItems: "center", gap: "5px" } }, [
+            h("span", { class: "hm-grade " + hmGradeCls(s.main_tactic_grade_loo) }, s.main_tactic_grade_loo || "—"),
+            h("b", null, s.main_tactic || "—"),
+            s.synergy_kind ? h("span", { class: "sb mut" }, s.synergy_kind) : null
+          ]),
+          s.alpha_proto_tag ? h("div", { style: { marginTop: "2px" } }, [h("span", { class: "sb purple" }, s.alpha_proto_tag)]) : null
+        ]),
+        h("td", { class: "mono" }, [
+          h("div", { class: UI.signCls(s.total_youzi_net_wan) }, h("b", null, fmtWan(s.total_youzi_net_wan))),
+          h("div", { class: "dim", style: { fontSize: "10.5px" } }, s.n_youzi_seats + "席 · 见卖" + s.n_visible_exited + " · 高T" + UI.fmt(s.quant_t_buy_share, 0) + "%")
+        ]),
+        h("td", null, [
+          h("div", { style: { display: "flex", alignItems: "center", gap: "5px" } }, [
+            h("span", { class: "hm-risk " + hmRiskCls(s.risk_level) }, s.risk_level || "—"),
+            h("span", { class: "dim mono", style: { fontSize: "10.5px" } }, UI.fmt(s.risk_score, 0) + "分")
+          ]),
+          reasonsTxt ? h("div", { class: "mut", style: { fontSize: "10.5px", whiteSpace: "normal", maxWidth: "300px" } }, reasonsTxt) : null
+        ]),
+        h("td", { class: "mono" }, [
+          h("div", { class: UI.signCls(s.latest_pct_change) }, "当日 " + UI.pct(s.latest_pct_change, 2)),
+          h("div", { class: "dim", style: { fontSize: "10.5px" } },
+            s.ret_since_first_pct != null ? ("首现至今 " + UI.pct(s.ret_since_first_pct, 1)) : ("现身 " + s.appear_days + " 天")
+          )
+        ])
+      ]);
+      tbodyRows.push(tr);
+
+      if (expanded && Array.isArray(s.entries) && s.entries.length) {
+        var chips = s.entries.map(function (e) {
+          return h("span", { class: "hm-entry-chip" }, [
+            h("span", { class: "hm-grade " + hmGradeCls(e.rep_grade), style: { minWidth: "18px", height: "18px", fontSize: "10.5px" } }, e.rep_grade || "—"),
+            h("b", null, e.hm_name ? (e.hm_name + " · " + e.seat) : e.seat),
+            h("span", { class: "sb mut" }, e.tactic + " · " + (e.entry_date || "").slice(-4)),
+            h("span", { class: "mono " + UI.signCls(e.net_buy_wan) }, "净 " + fmtWan(e.net_buy_wan)),
+            e.avg_d1_hi != null ? h("span", { class: "dim mono" }, "冲高 " + UI.pct(e.avg_d1_hi, 1)) : null,
+            e.exit_status ? h("span", { class: "sb " + (e.visible_exit ? "err" : "ok") }, e.exit_status) : null
+          ]);
+        });
+        tbodyRows.push(h("tr", { class: "hm-subrow" }, [
+          h("td", { colSpan: 5 }, [
+            h("div", { class: "mut", style: { fontSize: "11px", marginBottom: "4px" } }, "近5日进出席位流水（含留一法历史风评）："),
+            h("div", null, chips)
+          ])
+        ]));
+      }
+    });
+
+    box.appendChild(h("div", { class: "blk" }, [
+      h("div", { class: "blk-hd" }, [
+        h("span", { class: "blk-tt" }, "📋 近5日游资进场个股风评（点击行展开席位流水 · 点击股名看60日K线）"),
+        h("span", { class: "sb mut mono", style: { marginLeft: "auto" } }, "共 " + rows.length + " 只")
+      ]),
+      h("div", { class: "tblwrap" }, [
+        h("table", null, [
+          h("thead", null, [
+            h("tr", null, [
+              h("th", null, "标的 / 行业 / 市值"),
+              h("th", null, "主力手法 & 留一评级"),
+              h("th", null, "游资净买 / 席位"),
+              h("th", null, "防御排雷四档"),
+              h("th", null, "近期表现")
+            ])
+          ]),
+          h("tbody", null, tbodyRows)
+        ])
+      ]),
+      hm.honest_note ? h("div", { class: "hm-note" }, "ℹ️ " + hm.honest_note) : null
+    ]));
+  }
+
   /* ==================== TAB 4: ◈ 选股 ==================== */
   function renderPicking() {
     var box = document.getElementById("page-picking");
@@ -348,6 +910,7 @@
     for (var ti = 0; ti < tBtns.length; ti++) {
       tBtns[ti].classList.toggle("on", tBtns[ti].getAttribute("data-pkl") === appState.pkLayout);
     }
+    syncNavGroupHighlight();
 
     var modes = core.modes || [];
     if (appState.pkLayout === "tree") {
@@ -1452,16 +2015,21 @@
     var modes = core.modes || [];
     var pkCnt = 0;
     for (var i = 0; i < modes.length; i++) pkCnt += (modes[i].rows || []).length;
+    var picksBuckets = extractPicksBuckets(core);
     var ad = (core.auction && core.auction.action_desk) || {};
     var aucCnt = (ad.main_force || ad.main_rows || []).length + (ad.ace_watch || ad.watch_rows || []).length;
     var rtCnt = (core.anomalies || []).length;
     var rotCnt = ((core.rotation && core.rotation.leading) || []).length;
 
     function setTxt(id, txt) { var el = document.getElementById(id); if (el) el.textContent = String(txt); }
+    setTxt("cnt-picks", picksBuckets.totalCount);
     setTxt("cnt-picking", pkCnt);
     setTxt("cnt-auction", aucCnt);
     setTxt("cnt-realtime", rtCnt);
     setTxt("cnt-rotation", rotCnt);
+    if (appState.hotmoney && appState.hotmoney.summary) {
+      setTxt("cnt-hotmoney", appState.hotmoney.summary.n_clean_non_quant || appState.hotmoney.summary.n_recent_stocks || 0);
+    }
     if (appState.a200 && appState.a200.summary) setTxt("cnt-a200", appState.a200.summary.position_count || 0);
     if (appState.review && appState.review.date) setTxt("cnt-review", String(appState.review.date).slice(-4));
 
@@ -1473,36 +2041,71 @@
     }
     var ts = document.getElementById("updTs");
     if (ts) ts.textContent = String(core.exported_at || "").slice(-8);
-    if (core.date) document.title = "鱼丸蒸蛋面 · 内核分享版 v2 (" + core.date + ")";
+    if (core.date) document.title = "鱼丸蒸蛋面 · 内核分享版 v2.1 (" + core.date + ")";
   }
 
   function renderActiveTab() {
-    if (appState.tab === "picking") renderPicking();
+    if (appState.tab === "picks") renderPicks();
+    else if (appState.tab === "picking") renderPicking();
     else if (appState.tab === "auction") renderAuction();
     else if (appState.tab === "realtime") renderRealtime();
+    else if (appState.tab === "hotmoney") renderHotmoney();
     else if (appState.tab === "rotation") renderRotation();
     else if (appState.tab === "review") renderReview();
     else if (appState.tab === "a200") renderA200();
     else if (appState.tab === "baozhu") renderBaozhu();
   }
 
-  function switchTab(tab, pushHash) {
-    if (TABS.indexOf(tab) < 0) tab = "picking";
-    appState.tab = tab;
+  var TAB_TO_GRP = {
+    picks: "picks",
+    picking: "picks",
+    auction: "auction",
+    realtime: "realtime",
+    hotmoney: "realtime",
+    rotation: "rotation",
+    a200: "a200",
+    review: "review",
+    baozhu: "review"
+  };
+
+  function syncNavGroupHighlight() {
+    var curTab = appState.tab;
+    var activeGrp = TAB_TO_GRP[curTab] || curTab;
+    var grps = document.querySelectorAll("#navTabs .nav-grp");
+    for (var g = 0; g < grps.length; g++) {
+      grps[g].classList.toggle("on", grps[g].getAttribute("data-grp") === activeGrp);
+    }
     var btns = document.querySelectorAll("#navTabs .ntab");
     for (var i = 0; i < btns.length; i++) {
-      var on = btns[i].getAttribute("data-tab") === tab;
-      btns[i].classList.toggle("on", on);
-      if (on && typeof btns[i].scrollIntoView === "function") {
-        try { btns[i].scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" }); } catch (_) {}
+      var bt = btns[i].getAttribute("data-tab");
+      var bs = btns[i].getAttribute("data-sub") || "";
+      var on = false;
+      if (bt === curTab) {
+        if (!bs) on = true;
+        else if (bt === "picking") on = (bs === "tree" ? appState.pkLayout === "tree" : appState.pkLayout !== "tree");
+        else if (bt === "rotation") on = (bs === "clusters" ? appState.rotSub === "clusters" : appState.rotSub !== "clusters");
       }
+      btns[i].classList.toggle("on", on);
     }
+  }
+
+  function switchTab(tab, pushHash, sub) {
+    if (tab === "tree") { tab = "picking"; sub = "tree"; }
+    if (tab === "quadrants") { tab = "rotation"; sub = "quadrants"; }
+    if (TABS.indexOf(tab) < 0) tab = "picks";
+    appState.tab = tab;
+    if (tab === "picking" && sub) appState.pkLayout = sub;
+    if (tab === "rotation" && sub) appState.rotSub = sub;
+    syncNavGroupHighlight();
     for (var j = 0; j < TABS.length; j++) {
       var pg = document.getElementById("page-" + TABS[j]);
       if (pg) pg.classList.toggle("on", TABS[j] === tab);
     }
     if (pushHash !== false) {
-      try { history.replaceState(null, "", "#/" + tab); } catch (_) {}
+      var hashKey = (tab === "picking" && appState.pkLayout === "tree") ? "tree"
+        : (tab === "rotation" && appState.rotSub !== "clusters") ? "quadrants"
+        : tab;
+      try { history.replaceState(null, "", "#/" + hashKey); } catch (_) {}
     }
     renderActiveTab();
   }
@@ -1525,7 +2128,7 @@
       var prevCoreSha = prevShards.core_live && prevShards.core_live.sha8;
       var nextCoreSha = nextShards.core_live && nextShards.core_live.sha8;
       // 同步失效已更新的非 core_live 分片缓存
-      var cacheMap = { sector_pack: "sector", a200_state: "a200", review_pack: "review", kline_pack: "kline" };
+      var cacheMap = { sector_pack: "sector", a200_state: "a200", hotmoney_pack: "hotmoney", review_pack: "review", kline_pack: "kline" };
       Object.keys(cacheMap).forEach(function (sn) {
         var oldS = prevShards[sn] && prevShards[sn].sha8;
         var newS = nextShards[sn] && nextShards[sn].sha8;
@@ -1551,12 +2154,12 @@
     var curTh = document.documentElement.getAttribute("data-theme") || "dark";
     applyTheme(curTh);
 
-    // 导航事件绑定
+    // 导航事件绑定（支持一级分组平铺 + 子视图直达）
     var nav = document.getElementById("navTabs");
     if (nav) {
       nav.addEventListener("click", function (e) {
         var btn = e.target.closest(".ntab");
-        if (btn) switchTab(btn.getAttribute("data-tab"));
+        if (btn) switchTab(btn.getAttribute("data-tab"), true, btn.getAttribute("data-sub") || "");
       });
     }
     var thBtns = document.querySelectorAll(".th-btn");
@@ -1568,6 +2171,7 @@
       rfBtn.addEventListener("click", function () {
         appState.sector = null;
         appState.a200 = null;
+        appState.hotmoney = null;
         appState.review = null;
         appState.kline = null;
         silentRefresh(true);
@@ -1598,19 +2202,23 @@
 
     // 解析初始 Hash 路由
     var hashTab = String(location.hash || "").replace(/^#\/?/, "").trim();
-    if (TABS.indexOf(hashTab) >= 0) appState.tab = hashTab;
+    if (hashTab === "tree") { appState.tab = "picking"; appState.pkLayout = "tree"; }
+    else if (hashTab === "quadrants") { appState.tab = "rotation"; appState.rotSub = "quadrants"; }
+    else if (TABS.indexOf(hashTab) >= 0) appState.tab = hashTab;
     global.addEventListener("hashchange", function () {
       var ht = String(location.hash || "").replace(/^#\/?/, "").trim();
-      if (TABS.indexOf(ht) >= 0 && ht !== appState.tab) switchTab(ht, false);
+      if (ht === "tree" || ht === "quadrants" || (TABS.indexOf(ht) >= 0 && ht !== appState.tab)) {
+        switchTab(ht, false);
+      }
     });
 
-    // 首屏拉取 manifest + core_live（并行预热 a200/review 角标）
+    // 首屏拉取 manifest + core_live（并行预热游资/A200/复盘角标）
     loadManifest().then(function () {
       return ensureShard("core_live");
     }).then(function () {
       syncHeaderCounts();
       switchTab(appState.tab, false);
-      // 空闲时顺带更新角标
+      ensureShard("hotmoney_pack").then(syncHeaderCounts);
       ensureShard("a200_state").then(syncHeaderCounts);
       ensureShard("review_pack").then(syncHeaderCounts);
     });
