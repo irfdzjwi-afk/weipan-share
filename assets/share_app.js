@@ -22,8 +22,8 @@
     ev_r693_ken_sh_0237: "多头急杀·强势股回调低吸",
     ev_r105_probe__0052: "冰点抗跌·跳空缺口低吸",
     TAIL_R4: "尾盘·双创深蹲错杀反抽",
-    TAIL_R3: "尾盘·双创大阳次日反杀",
-    TAIL_H5: "尾盘·科创小盘缩量新高",
+    TAIL_R3: "尾盘·双创大阳缩量反杀",
+    TAIL_H5: "尾盘·科创小盘缩量真突破",
     TAIL_H2: "尾盘·创业板首板缩量阴洗",
     M1: "主线核心接力池",
     M2: "主线中军趋势池",
@@ -258,6 +258,7 @@
   }
 
   function openKlineDrawer(code6, name, contextNote) {
+    closeMobileDrawer();
     appState.drawerOpen = true;
     appState.drawerCode = code6;
     var bd = document.getElementById("klineBackdrop");
@@ -433,32 +434,75 @@
   function buildPicksTailCard(c) {
     var c6 = UI.normCode6(c.code);
     var pit = c.pit_5y || {};
-    var pitTxt = pit.n ? (
-      "5年真PIT(" + pit.n + "笔): 次日红盘 " + UI.fmt(pit.p_gt0, 1) + "% · 冲高>=3% " + UI.fmt(pit.p_ge3, 1) + "% · 均最高 +" + UI.fmt(pit.mean_high, 2) + "%"
-    ) : "";
-    var reasons = Array.isArray(c.reasons) ? c.reasons.join("；") : "";
+    var costLabel = c.board === "科创688" ? "50bp均" : "40bp均";
+    var pitNode = null;
+    if (UI.num(pit.n) !== null && Number(pit.n) > 0) {
+      var l1Segs = [];
+      if (UI.num(pit.p_gt0) !== null) l1Segs.push("翻红 " + UI.fmt(pit.p_gt0, 1) + "%");
+      if (UI.num(pit.p_ge3) !== null) l1Segs.push("≥3% " + UI.fmt(pit.p_ge3, 1) + "%");
+      if (UI.num(pit.p_ge5) !== null) l1Segs.push("≥5% " + UI.fmt(pit.p_ge5, 1) + "%");
+      if (UI.num(pit.mean_high) !== null) l1Segs.push("均高 " + UI.pct(pit.mean_high, 2));
+      var pitChildren = [];
+      if (l1Segs.length) {
+        pitChildren.push(h("div", null, "5年真PIT(" + pit.n + "笔): " + l1Segs.join(" · ")));
+      }
+      var hasNoRed = UI.num(pit.no_red) !== null;
+      var hasNoRedRc = UI.num(pit.no_red_rc) !== null;
+      var hasNet = UI.num(pit.t1_vwap_net) !== null;
+      if (hasNoRed || hasNet) {
+        pitChildren.push(h("div", { class: "mut" }, [
+          hasNoRed ? ("零红 " + UI.fmt(pit.no_red, 1) + "%" + (hasNoRedRc ? ("(均" + UI.pct(pit.no_red_rc, 2) + ")") : "")) : null,
+          (hasNoRed && hasNet) ? " · " : null,
+          hasNet ? (costLabel + " ") : null,
+          hasNet ? h("b", { class: UI.signCls(pit.t1_vwap_net) }, UI.pct(pit.t1_vwap_net, 2)) : null
+        ]));
+      }
+      if (pit.peak_hint) {
+        pitChildren.push(h("div", { class: "pit-hint" }, "💡 " + pit.peak_hint));
+      }
+      if (pitChildren.length) {
+        pitNode = h("div", { class: "pit-box mono" }, pitChildren);
+      }
+    }
+    var ms = c.micro_stability || {};
+    var msBadge = null;
+    if (ms.tag && ms.tag !== "NO_ANCHOR") {
+      var msCls = (ms.tag === "TAIL_SPIKE_TRAP" || ms.tag === "FALLING_KNIFE") ? "err" : "ok";
+      msBadge = h("span", { class: "sb " + msCls }, ms.label || ms.tag);
+    }
+    var reasons = Array.isArray(c.reasons) ? c.reasons.filter(Boolean).join("；") : "";
     var copyBtn = h("button", {
       type: "button",
       class: "tbtn",
       onClick: function () { copyCodeQuick(c6, copyBtn); }
     }, "📋 复制代码");
+    var vrVal = UI.num(c.vol_ratio_prev_proj) !== null ? c.vol_ratio_prev_proj : (UI.num(c.vr5_proj) !== null ? c.vr5_proj : null);
+    var vrLbl = UI.num(c.vol_ratio_prev_proj) !== null ? "昨量比 " : "量比 ";
+    var planSegs = [];
+    if (UI.num(c.buy_upper) !== null) planSegs.push("2%参考笼 ≤" + UI.fmt(c.buy_upper, 2));
+    if (UI.num(c.prev_pct) !== null) planSegs.push("昨涨 " + UI.pct(c.prev_pct, 2));
+    if (vrVal !== null) planSegs.push(vrLbl + UI.fmt(vrVal, 2) + "x");
     return h("div", { class: "pcard is-tail" }, [
       h("div", { class: "pch" }, [
         stockTrigger(c6, c.name || c6, (humanizeStrategyTag(c.strategy_tag) || c.strategy_title || "尾盘王牌") + (reasons ? (" · " + reasons) : "")),
         h("span", { class: "sb watch" }, humanizeStrategyTag(c.strategy_tag) || c.strategy_title || "尾盘王牌"),
+        UI.num(c.score) !== null ? h("span", { class: "sb acc mono" }, "评 " + UI.fmt(c.score, 1)) : null,
         c.double_hit ? h("span", { class: "sb main" }, "双王牌共振") : null,
+        c.sector_hot ? h("span", { class: "sb main" }, "🔥热板块") : null,
+        msBadge,
         c.sw_industry ? h("span", { class: "sb mut" }, c.sw_industry) : null
       ]),
       h("div", { class: "pmetrics mono" }, [
         h("span", { class: "pprice " + UI.signCls(c.pct) }, UI.fmt(c.price, 2)),
         h("span", { class: UI.signCls(c.pct) }, UI.pct(c.pct, 2)),
-        c.vs_vwap_pct != null ? h("span", { class: "mut" }, "距均价 " + UI.pct(c.vs_vwap_pct, 2)) : null,
-        c.total_mcap_yi != null ? h("span", { class: "mut" }, "总市值 " + UI.fmt(c.total_mcap_yi, 1) + "亿") : null,
-        c.amt_proj_yi != null ? h("span", { class: "mut" }, "预估额 " + UI.fmt(c.amt_proj_yi, 1) + "亿") : null
+        UI.num(c.vs_vwap_pct) !== null ? h("span", { class: "mut" }, "距均 " + UI.pct(c.vs_vwap_pct, 2)) : null,
+        UI.num(c.total_mcap_yi) !== null ? h("span", { class: "mut" }, "总 " + UI.fmt(c.total_mcap_yi, 1) + "亿") : null,
+        UI.num(c.circ_mcap_yi) !== null ? h("span", { class: "mut" }, "流 " + UI.fmt(c.circ_mcap_yi, 1) + "亿") : null,
+        UI.num(c.amt_proj_yi) !== null ? h("span", { class: "mut" }, "折额 " + UI.fmt(c.amt_proj_yi, 1) + "亿") : null
       ]),
       reasons ? h("div", { class: "pwhy" }, reasons) : null,
-      pitTxt ? h("div", { class: "pit-box mono" }, pitTxt) : null,
-      c.buy_upper != null ? h("div", { class: "pplan mono" }, "2%笼子参考买上限 <=" + UI.fmt(c.buy_upper, 2) + (c.vr5_proj != null ? (" · 量比 " + UI.fmt(c.vr5_proj, 2) + "x") : "")) : null,
+      pitNode,
+      planSegs.length ? h("div", { class: "pplan mono" }, planSegs.join(" · ")) : null,
       h("div", { class: "pcard-acts" }, [
         h("button", {
           type: "button",
@@ -565,19 +609,37 @@
     }
     box.appendChild(h("div", { class: "blk" }, z2Children));
 
-    // 战区 3：14:40-14:55 尾盘黄金窗口正向雷达
+    // 战区 3：14:40-14:55 尾盘黄金窗口正向雷达（v6.0）
     var trMeta = b.tailMeta || {};
     var ac = trMeta.ace_counts || {};
+    var mr = trMeta.market_regime || {};
+    var mrLv = String(mr.level || "").toUpperCase();
+    var mrCls = mrLv === "GREEN" ? "ok" : (mrLv === "YELLOW" ? "watch" : (mrLv === "RED" ? "err" : "mut"));
+    var mrTxt = mr.label ? (mr.label + (mr.sh_above_ma20 === true ? " · 上证>MA20" : (mr.sh_above_ma20 === false ? " · 上证<MA20" : ""))) : "";
     var aceStr = "深蹲反抽:" + (ac.TAIL_R4 || 0) + " · 大阳反杀:" + (ac.TAIL_R3 || 0) + " · 科创新高:" + (ac.TAIL_H5 || 0) + " · 创业阴洗:" + (ac.TAIL_H2 || 0);
     var z3Children = [
       h("div", { class: "blk-hd" }, [
-        h("span", { class: "blk-tt" }, "🌇 14:40–14:55 尾盘黄金窗口正向雷达（双创四大王牌）"),
+        h("span", { class: "blk-tt" }, "🌇 14:40–14:55 尾盘双创正向雷达（四大王牌）"),
+        h("span", { class: "sb acc mono" }, trMeta.engine_version || "tail_v6.0"),
+        mrTxt ? h("span", { class: "sb " + mrCls, title: mr.hint || "" }, mrTxt) : null,
         h("span", { class: "sb watch mono" }, b.tailCount + " 只命中 · " + aceStr),
+        trMeta.sector_hot_count > 0 ? h("span", { class: "sb main mono" }, "🔥 热板块 " + trMeta.sector_hot_count) : null,
         trMeta.scanned_at ? h("span", { class: "sb mut mono", style: { marginLeft: "auto" } }, "扫描 " + String(trMeta.scanned_at).slice(-8)) : null
       ])
     ];
-    if (trMeta.window_tip) {
-      z3Children.push(h("div", { class: "blk-bd mut", style: { borderBottom: "1px solid var(--line-soft)", fontSize: "11.5px" } }, "⏰ " + trMeta.window_tip));
+    var subLeftParts = [];
+    if (trMeta.window_tip) subLeftParts.push("⏰ " + trMeta.window_tip);
+    if ((mrLv === "RED" || mrLv === "YELLOW") && mr.hint) subLeftParts.push(mr.hint);
+    var subLeft = subLeftParts.join(" ｜ ");
+    var dualUpNum = UI.num(mr.dual_up_ratio);
+    var subRight = dualUpNum !== null
+      ? ("双创上涨 " + UI.fmt(dualUpNum * 100, 1) + "% · 涨停 " + (mr.dual_zt_cnt || 0) + " / 跌停 " + (mr.dual_dt_cnt || 0))
+      : "";
+    if (subLeft || subRight) {
+      z3Children.push(h("div", { class: "tail-subbar" }, [
+        h("span", null, subLeft || "14:40 初筛 · 14:48 确认（14:55 硬截止）"),
+        subRight ? h("span", { class: "mono" }, subRight) : null
+      ]));
     }
     if (b.tailCount === 0) {
       z3Children.push(h("div", { class: "empty" }, "当前暂无尾盘达标标的（14:40–14:55 窗口内将自动锁定命中）"));
@@ -834,7 +896,7 @@
         ]),
         h("td", { class: "mono" }, [
           h("div", { class: UI.signCls(s.total_youzi_net_wan) }, h("b", null, fmtWan(s.total_youzi_net_wan))),
-          h("div", { class: "dim", style: { fontSize: "10.5px" } }, s.n_youzi_seats + "席 · 见卖" + s.n_visible_exited + " · 高T" + UI.fmt(s.quant_t_buy_share, 0) + "%")
+          h("div", { class: "dim", style: { fontSize: "10.5px" } }, (s.n_youzi_seats != null ? s.n_youzi_seats : 0) + "席 · 见卖" + (s.n_visible_exited != null ? s.n_visible_exited : 0) + " · 高T" + UI.fmt(s.quant_t_buy_share, 0) + "%")
         ]),
         h("td", null, [
           h("div", { style: { display: "flex", alignItems: "center", gap: "5px" } }, [
@@ -921,9 +983,9 @@
         onInput: function (e) { appState.pkSearch = e.target.value; renderPickingBody(); }
       });
       var bar = h("div", { class: "subtabs", id: "pkToolBar" }, [
-        h("button", { type: "button", class: "tbtn", dataset: { pkl: "cards" }, onClick: function () { appState.pkLayout = "cards"; renderPickingBody(); } }, "高密卡墙"),
-        h("button", { type: "button", class: "tbtn", dataset: { pkl: "table" }, onClick: function () { appState.pkLayout = "table"; renderPickingBody(); } }, "紧凑表格"),
-        h("button", { type: "button", class: "tbtn", dataset: { pkl: "tree" }, onClick: function () { appState.pkLayout = "tree"; renderPickingBody(); } }, "🌳 现役战法树"),
+        h("button", { type: "button", class: "tbtn", dataset: { pkl: "cards" }, onClick: function () { appState.pkLayout = "cards"; syncNavGroupHighlight(); try { history.replaceState(null, "", "#/picking"); } catch (_) {} renderPickingBody(); } }, "高密卡墙"),
+        h("button", { type: "button", class: "tbtn", dataset: { pkl: "table" }, onClick: function () { appState.pkLayout = "table"; syncNavGroupHighlight(); try { history.replaceState(null, "", "#/picking"); } catch (_) {} renderPickingBody(); } }, "紧凑表格"),
+        h("button", { type: "button", class: "tbtn", dataset: { pkl: "tree" }, onClick: function () { appState.pkLayout = "tree"; syncNavGroupHighlight(); try { history.replaceState(null, "", "#/tree"); } catch (_) {} renderPickingBody(); } }, "🌳 现役战法树"),
         inp
       ]);
       listHost = h("div", { id: "pkListHost" });
@@ -1412,6 +1474,8 @@
         class: "tbtn" + (appState.rotSub === sd.k ? " on" : ""),
         onClick: function () {
           appState.rotSub = sd.k;
+          syncNavGroupHighlight();
+          try { history.replaceState(null, "", "#/" + (sd.k === "clusters" ? "rotation" : "quadrants")); } catch (_) {}
           if (sd.k !== "clusters" && !appState.sector) {
             ensureShard("sector_pack").then(renderRotation);
           } else {
@@ -1620,7 +1684,11 @@
       h("div", { class: "blk" }, [
         h("div", { class: "blk-hd" }, [
           h("span", { class: "blk-tt" }, "🏦 宽基 ETF 份额申赎（" + (ef.date || "—") + "）"),
-          h("span", { class: "sb " + (ef.net_subscribe_yi >= 0 ? "main" : "ok") + " mono" }, "净申购 " + (ef.net_subscribe_yi > 0 ? "+" : "") + UI.fmt(ef.net_subscribe_yi, 1) + "亿")
+          (function () {
+            var ns = UI.num(ef.net_subscribe_yi);
+            var cls = ns === null ? "mut" : (ns >= 0 ? "main" : "ok");
+            return h("span", { class: "sb " + cls + " mono" }, "净申购 " + (ns !== null && ns > 0 ? "+" : "") + UI.fmt(ns, 1) + "亿");
+          })()
         ]),
         h("div", { class: "tblwrap" }, [
           h("table", null, [
@@ -2081,7 +2149,27 @@
     }
     var ts = document.getElementById("updTs");
     if (ts) ts.textContent = String(core.exported_at || "").slice(-8);
-    if (core.date) document.title = "鱼丸蒸蛋面 · 内核分享版 v2.1 (" + core.date + ")";
+    var sideDate = document.getElementById("sideDate");
+    if (sideDate && core.date) sideDate.textContent = String(core.date);
+
+    var pulse = document.getElementById("topPulse");
+    if (pulse) {
+      UI.clearEl(pulse);
+      var idxs = ((core.market_wind && core.market_wind.indices) || []).slice(0, 3);
+      for (var k = 0; k < idxs.length; k++) {
+        var ix = idxs[k];
+        if (!ix || !ix.name) continue;
+        pulse.appendChild(h("span", { class: "pulse-it" }, [
+          h("span", null, String(ix.name).replace(/指数$/, "")),
+          h("b", { class: UI.signCls(ix.pct) }, UI.pct(ix.pct, 2))
+        ]));
+      }
+      var mg = core.market_gate || {};
+      if (mg.label) {
+        pulse.appendChild(h("span", { class: "sb " + (mg.gate_open ? "ok" : "err") }, mg.label));
+      }
+    }
+    if (core.date) document.title = "鱼丸蒸蛋面 · 内核分享版 v2.2 (" + core.date + ")";
   }
 
   function renderActiveTab() {
@@ -2099,7 +2187,7 @@
   var TAB_TO_GRP = {
     picks: "picks",
     picking: "picks",
-    auction: "auction",
+    auction: "picks",
     realtime: "realtime",
     hotmoney: "realtime",
     rotation: "rotation",
@@ -2108,6 +2196,40 @@
     baozhu: "review"
   };
 
+  function isMobileViewport() {
+    return global.matchMedia ? global.matchMedia("(max-width: 960px)").matches : (global.innerWidth <= 960);
+  }
+
+  function closeMobileDrawer() {
+    var sn = document.getElementById("sideNav");
+    var sb = document.getElementById("sideBackdrop");
+    if (sn) sn.classList.remove("mob-open");
+    if (sb) sb.hidden = true;
+  }
+
+  function toggleSidebarNav() {
+    if (isMobileViewport()) {
+      var sn = document.getElementById("sideNav");
+      var sb = document.getElementById("sideBackdrop");
+      if (!sn) return;
+      var willOpen = !sn.classList.contains("mob-open");
+      sn.classList.toggle("mob-open", willOpen);
+      if (sb) sb.hidden = !willOpen;
+      return;
+    }
+    var isCol = document.documentElement.getAttribute("data-sidebar") === "collapsed";
+    if (isCol) {
+      document.documentElement.removeAttribute("data-sidebar");
+      try { localStorage.setItem("ywzdm_share_sidebar", "0"); } catch (_) {}
+    } else {
+      document.documentElement.setAttribute("data-sidebar", "collapsed");
+      try { localStorage.setItem("ywzdm_share_sidebar", "1"); } catch (_) {}
+    }
+    setTimeout(function () {
+      try { global.dispatchEvent(new Event("resize")); } catch (_) {}
+    }, 180);
+  }
+
   function syncNavGroupHighlight() {
     var curTab = appState.tab;
     var activeGrp = TAB_TO_GRP[curTab] || curTab;
@@ -2115,7 +2237,7 @@
     for (var g = 0; g < grps.length; g++) {
       grps[g].classList.toggle("on", grps[g].getAttribute("data-grp") === activeGrp);
     }
-    var btns = document.querySelectorAll("#navTabs .ntab");
+    var btns = document.querySelectorAll("#navTabs .ntab, #mobNavStrip .mtab");
     for (var i = 0; i < btns.length; i++) {
       var bt = btns[i].getAttribute("data-tab");
       var bs = btns[i].getAttribute("data-sub") || "";
@@ -2126,6 +2248,9 @@
         else if (bt === "rotation") on = (bs === "clusters" ? appState.rotSub === "clusters" : appState.rotSub !== "clusters");
       }
       btns[i].classList.toggle("on", on);
+      if (on && btns[i].classList.contains("mtab") && typeof btns[i].scrollIntoView === "function") {
+        try { btns[i].scrollIntoView({ inline: "nearest", block: "nearest" }); } catch (_) {}
+      }
     }
   }
 
@@ -2137,6 +2262,8 @@
     if (tab === "picking" && sub) appState.pkLayout = sub;
     if (tab === "rotation" && sub) appState.rotSub = sub;
     syncNavGroupHighlight();
+    closeMobileDrawer();
+    if (appState.drawerOpen) closeKlineDrawer();
     for (var j = 0; j < TABS.length; j++) {
       var pg = document.getElementById("page-" + TABS[j]);
       if (pg) pg.classList.toggle("on", TABS[j] === tab);
@@ -2147,7 +2274,18 @@
         : tab;
       try { history.replaceState(null, "", "#/" + hashKey); } catch (_) {}
     }
+    if (isMobileViewport()) {
+      try { global.scrollTo(0, 0); } catch (_) {}
+    } else {
+      var stage = document.getElementById("mainStage");
+      if (stage) stage.scrollTop = 0;
+    }
     renderActiveTab();
+    if (typeof global.requestAnimationFrame === "function") {
+      global.requestAnimationFrame(function () {
+        try { global.dispatchEvent(new Event("resize")); } catch (_) {}
+      });
+    }
   }
 
   function applyTheme(th) {
@@ -2194,7 +2332,7 @@
     var curTh = document.documentElement.getAttribute("data-theme") || "dark";
     applyTheme(curTh);
 
-    // 导航事件绑定（支持一级分组平铺 + 子视图直达）
+    // 导航事件绑定（侧栏分组导航 + 移动端横向快捷条 + 侧栏折叠/抽屉）
     var nav = document.getElementById("navTabs");
     if (nav) {
       nav.addEventListener("click", function (e) {
@@ -2202,6 +2340,28 @@
         if (btn) switchTab(btn.getAttribute("data-tab"), true, btn.getAttribute("data-sub") || "");
       });
     }
+    var mobNav = document.getElementById("mobNavStrip");
+    if (mobNav) {
+      mobNav.addEventListener("click", function (e) {
+        var btn = e.target.closest(".mtab");
+        if (btn) switchTab(btn.getAttribute("data-tab"), true, btn.getAttribute("data-sub") || "");
+      });
+    }
+    var sbToggle = document.getElementById("btnSidebarToggle");
+    if (sbToggle) sbToggle.addEventListener("click", toggleSidebarNav);
+    var sideBd = document.getElementById("sideBackdrop");
+    if (sideBd) sideBd.addEventListener("click", closeMobileDrawer);
+    var sideEl = document.getElementById("sideNav");
+    if (sideEl) {
+      sideEl.addEventListener("transitionend", function (ev) {
+        if (ev.propertyName === "width" || ev.propertyName === "flex-basis") {
+          try { global.dispatchEvent(new Event("resize")); } catch (_) {}
+        }
+      });
+    }
+    global.addEventListener("resize", function () {
+      if (!isMobileViewport()) closeMobileDrawer();
+    });
     var thBtns = document.querySelectorAll(".th-btn");
     for (var i = 0; i < thBtns.length; i++) {
       thBtns[i].addEventListener("click", function () { applyTheme(this.getAttribute("data-th")); });
@@ -2237,7 +2397,10 @@
       });
     }
     global.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && appState.drawerOpen) closeKlineDrawer();
+      if (e.key === "Escape") {
+        if (appState.drawerOpen) closeKlineDrawer();
+        else closeMobileDrawer();
+      }
     });
 
     // 解析初始 Hash 路由
@@ -2247,7 +2410,13 @@
     else if (TABS.indexOf(hashTab) >= 0) appState.tab = hashTab;
     global.addEventListener("hashchange", function () {
       var ht = String(location.hash || "").replace(/^#\/?/, "").trim();
-      if (ht === "tree" || ht === "quadrants" || (TABS.indexOf(ht) >= 0 && ht !== appState.tab)) {
+      if (ht === "tree" || ht === "quadrants") {
+        switchTab(ht, false);
+      } else if (ht === "picking") {
+        switchTab("picking", false, "cards");
+      } else if (ht === "rotation") {
+        switchTab("rotation", false, "clusters");
+      } else if (TABS.indexOf(ht) >= 0 && ht !== appState.tab) {
         switchTab(ht, false);
       }
     });

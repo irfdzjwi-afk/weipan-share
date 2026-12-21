@@ -290,7 +290,10 @@
     }
 
     var state = canvas._klState || { viewCount: 60, hoverIdx: -1 };
-    if (o.resetView) state.viewCount = Math.min(Math.max(o.defaultView || 60, 25), Math.max(bars.length, 25));
+    if (o.resetView) {
+      state.viewCount = Math.min(Math.max(o.defaultView || 60, 25), Math.max(bars.length, 25));
+      state.hoverIdx = -1;
+    }
     canvas._klState = state;
     canvas._klBars = bars;
     canvas._klOpts = o;

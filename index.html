@@ -3,48 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
-<title>鱼丸蒸蛋面 · 实战行情分享版 v2</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0f1e'/%3E%3Cpath d='M6 21l6-7 5 4 9-10' fill='none' stroke='%2338bdf8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26' cy='8' r='2.5' fill='%2334d399'/%3E%3C/svg%3E">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<title>鱼丸蒸蛋面 · 实战行情分享版 v2.2</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0f17'/%3E%3Cpath d='M6 21l6-7 5 4 9-10' fill='none' stroke='%2338bdf8' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26' cy='8' r='2.5' fill='%2334d399'/%3E%3C/svg%3E">
 <script src="./assets/theme_init.js"></script>
 <link rel="stylesheet" href="./assets/share_v2.css">
 </head>
 <body>
-<header class="nav" id="topNav">
-  <div class="brand">
-    <span>鱼丸蒸蛋面</span>
-    <span class="btag" id="brandTag">分享版 v2.1</span>
+<header class="topbar" id="topNav">
+  <div class="topbar-l">
+    <button type="button" class="icon-btn" id="btnSidebarToggle" title="折叠或展开导航侧栏" aria-label="切换导航侧栏">☰</button>
+    <span class="brand-dot" aria-hidden="true"></span>
+    <span class="brand-name">鱼丸蒸蛋面</span>
+    <span class="btag" id="brandTag">分享版 v2.2</span>
   </div>
-  <nav class="nav-groups" id="navTabs" aria-label="一级二级分组平铺主导航">
-    <div class="nav-grp on" data-grp="picks">
-      <span class="nav-grp-lbl">选股</span>
-      <button type="button" class="ntab is-picks on" data-tab="picks"><span>🎯 今日精选</span><span class="nc mono" id="cnt-picks">0</span></button>
-      <button type="button" class="ntab" data-tab="picking" data-sub="cards"><span>12模式</span><span class="nc mono" id="cnt-picking">0</span></button>
-      <button type="button" class="ntab" data-tab="picking" data-sub="tree"><span>战法树</span></button>
-    </div>
-    <div class="nav-grp is-solo" data-grp="auction">
-      <button type="button" class="ntab" data-tab="auction"><span>◐ 竞价</span><span class="nc mono" id="cnt-auction">0</span></button>
-    </div>
-    <div class="nav-grp" data-grp="realtime">
-      <span class="nav-grp-lbl">看盘</span>
-      <button type="button" class="ntab" data-tab="realtime"><span>作战屏</span><span class="nc mono" id="cnt-realtime">0</span></button>
-      <button type="button" class="ntab" data-tab="hotmoney"><span>🔥 游资</span><span class="nc mono" id="cnt-hotmoney">0</span></button>
-    </div>
-    <div class="nav-grp" data-grp="rotation">
-      <span class="nav-grp-lbl">板块</span>
-      <button type="button" class="ntab" data-tab="rotation" data-sub="clusters"><span>轮动</span><span class="nc mono" id="cnt-rotation">0</span></button>
-      <button type="button" class="ntab" data-tab="rotation" data-sub="quadrants"><span>象限矩阵</span></button>
-    </div>
-    <div class="nav-grp" data-grp="a200">
-      <span class="nav-grp-lbl">账本</span>
-      <button type="button" class="ntab" data-tab="a200"><span>🏆 A200</span><span class="nc mono" id="cnt-a200">—</span></button>
-    </div>
-    <div class="nav-grp" data-grp="review">
-      <span class="nav-grp-lbl">复盘</span>
-      <button type="button" class="ntab" data-tab="review"><span>复盘</span><span class="nc mono" id="cnt-review">—</span></button>
-      <button type="button" class="ntab" data-tab="baozhu"><span>🧨 爆竹</span><span class="nc mono" id="cnt-baozhu">60</span></button>
-    </div>
-  </nav>
+  <div class="top-pulse mono" id="topPulse" aria-label="大盘脉搏"></div>
   <div class="nav-r">
     <span class="sess" id="sessPill">加载中</span>
     <span class="mono upd-ts" id="updTs">--:--</span>
@@ -56,21 +29,74 @@
   </div>
 </header>
 
-<main class="wrap">
-  <div class="disc">
-    <span id="discMain">📌 公开脱敏内核分享版 v2.1（三时段今日精选 · 尾盘雷达 · 12模式/战法树 · 竞价 · 作战屏/龙队穿透 · 游资近5日风评 · 板块四象限/矩阵/神经雷达 · 每日复盘 · A200公开盘 · 爆竹60题盲测；全站零私密、严滤 ≥500亿 大象股）。</span>
-    <span id="discMeta">仅供公开量化研究交流，不构成投资建议</span>
-  </div>
-  <section id="page-picks" class="page on" aria-label="今日正向精选"></section>
-  <section id="page-auction" class="page" aria-label="竞价"></section>
-  <section id="page-realtime" class="page" aria-label="实时"></section>
-  <section id="page-hotmoney" class="page" aria-label="游资近5日风评"></section>
-  <section id="page-rotation" class="page" aria-label="板块"></section>
-  <section id="page-picking" class="page" aria-label="选股"></section>
-  <section id="page-review" class="page" aria-label="复盘"></section>
-  <section id="page-a200" class="page" aria-label="A200公开模拟盘"></section>
-  <section id="page-baozhu" class="page" aria-label="爆竹双盲训练"></section>
-</main>
+<nav class="mob-strip" id="mobNavStrip" aria-label="移动端快捷导航">
+  <button type="button" class="mtab is-picks on" data-tab="picks">🎯 精选</button>
+  <button type="button" class="mtab" data-tab="auction">◐ 竞价</button>
+  <button type="button" class="mtab" data-tab="realtime">📺 作战屏</button>
+  <button type="button" class="mtab" data-tab="hotmoney">🔥 游资</button>
+  <button type="button" class="mtab" data-tab="rotation">🧭 板块</button>
+  <button type="button" class="mtab" data-tab="picking">📋 12模式</button>
+  <button type="button" class="mtab" data-tab="a200">🏆 A200</button>
+  <button type="button" class="mtab" data-tab="review">📝 复盘</button>
+  <button type="button" class="mtab" data-tab="baozhu">🧨 爆竹</button>
+</nav>
+
+<div id="sideBackdrop" class="side-backdrop" hidden></div>
+
+<div class="workspace">
+  <aside class="sidebar" id="sideNav" aria-label="主导航侧栏">
+    <nav class="nav-root" id="navTabs">
+      <div class="nav-grp on" data-grp="picks">
+        <div class="nav-grp-title">选股与竞价</div>
+        <button type="button" class="ntab is-picks on" data-tab="picks"><span>🎯 今日精选</span><span class="nc mono" id="cnt-picks">0</span></button>
+        <button type="button" class="ntab" data-tab="picking" data-sub="cards"><span>📋 12模式</span><span class="nc mono" id="cnt-picking">0</span></button>
+        <button type="button" class="ntab" data-tab="picking" data-sub="tree"><span>🌳 战法树</span></button>
+        <button type="button" class="ntab" data-tab="auction"><span>◐ 早盘竞价</span><span class="nc mono" id="cnt-auction">0</span></button>
+      </div>
+      <div class="nav-grp" data-grp="realtime">
+        <div class="nav-grp-title">盘中看盘</div>
+        <button type="button" class="ntab" data-tab="realtime"><span>📺 实时作战屏</span><span class="nc mono" id="cnt-realtime">0</span></button>
+        <button type="button" class="ntab" data-tab="hotmoney"><span>🔥 游资近5日</span><span class="nc mono" id="cnt-hotmoney">0</span></button>
+      </div>
+      <div class="nav-grp" data-grp="rotation">
+        <div class="nav-grp-title">板块轮动</div>
+        <button type="button" class="ntab" data-tab="rotation" data-sub="clusters"><span>🧭 板块集群</span><span class="nc mono" id="cnt-rotation">0</span></button>
+        <button type="button" class="ntab" data-tab="rotation" data-sub="quadrants"><span>📊 象限矩阵</span></button>
+      </div>
+      <div class="nav-grp" data-grp="a200">
+        <div class="nav-grp-title">公开模拟盘</div>
+        <button type="button" class="ntab" data-tab="a200"><span>🏆 A200 实证</span><span class="nc mono" id="cnt-a200">—</span></button>
+      </div>
+      <div class="nav-grp" data-grp="review">
+        <div class="nav-grp-title">复盘与训练</div>
+        <button type="button" class="ntab" data-tab="review"><span>📝 盘后复盘</span><span class="nc mono" id="cnt-review">—</span></button>
+        <button type="button" class="ntab" data-tab="baozhu"><span>🧨 爆竹盲测</span><span class="nc mono" id="cnt-baozhu">60</span></button>
+      </div>
+    </nav>
+    <footer class="sidebar-footer mono">
+      <span id="sideDate">--</span>
+      <span>公开脱敏 · &lt;500亿</span>
+    </footer>
+  </aside>
+
+  <main class="stage" id="mainStage">
+    <div class="wrap">
+      <div class="disc">
+        <span id="discMain">📌 公开脱敏内核分享版 v2.2（三时段精选 · 尾盘雷达 v6.0 · 12模式/战法树 · 竞价 · 作战屏/龙队穿透 · 游资风评 · 板块四象限/矩阵 · 每日复盘 · A200公开盘 · 爆竹盲测；严滤 ≥500亿 大象股）。</span>
+        <span id="discMeta">仅供公开量化研究交流，不构成投资建议</span>
+      </div>
+      <section id="page-picks" class="page on" aria-label="今日正向精选"></section>
+      <section id="page-auction" class="page" aria-label="竞价"></section>
+      <section id="page-realtime" class="page" aria-label="实时"></section>
+      <section id="page-hotmoney" class="page" aria-label="游资近5日风评"></section>
+      <section id="page-rotation" class="page" aria-label="板块"></section>
+      <section id="page-picking" class="page" aria-label="选股"></section>
+      <section id="page-review" class="page" aria-label="复盘"></section>
+      <section id="page-a200" class="page" aria-label="A200公开模拟盘"></section>
+      <section id="page-baozhu" class="page" aria-label="爆竹双盲训练"></section>
+    </div>
+  </main>
+</div>
 
 <div id="klineBackdrop" class="kl-backdrop" hidden></div>
 <aside id="klineDrawer" class="kl-drawer" aria-label="个股K线详情" hidden>
