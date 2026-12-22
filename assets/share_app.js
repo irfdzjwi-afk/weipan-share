@@ -25,6 +25,8 @@
     TAIL_R3: "尾盘·双创大阳缩量反杀",
     TAIL_H5: "尾盘·科创小盘缩量真突破",
     TAIL_H2: "尾盘·创业板首板缩量阴洗",
+    PM01_REVERSAL: "午后右侧·早跌反核",
+    PM02_TREND_HOT: "午后右侧·强基因热推",
     M1: "主线核心接力池",
     M2: "主线中军趋势池",
     M3: "双创弹性尾盘池",
@@ -380,6 +382,9 @@
     var tr = (core && core.tail_radar) || {};
     var tailCands = Array.isArray(tr.candidates) ? tr.candidates : [];
     var tailNear = Array.isArray(tr.near_misses) ? tr.near_misses : [];
+    var pmRightWatch = Array.isArray(tr.pm_right_watch) ? tr.pm_right_watch : [];
+    var pmRightMeta = (tr.pm_right_meta && typeof tr.pm_right_meta === "object") ? tr.pm_right_meta : {};
+    var middayAnchor = (tr.midday_anchor && typeof tr.midday_anchor === "object") ? tr.midday_anchor : {};
     return {
       mainModes: mainModes,
       acePositiveModes: acePositiveModes,
@@ -390,6 +395,9 @@
       tailMeta: tr,
       tailCands: tailCands,
       tailNear: tailNear,
+      pmRightWatch: pmRightWatch,
+      pmRightMeta: pmRightMeta,
+      middayAnchor: middayAnchor,
       tailCount: tailCands.length,
       totalCount: mainCount + openAceCount + tailCands.length
     };
@@ -617,12 +625,21 @@
     var mrCls = mrLv === "GREEN" ? "ok" : (mrLv === "YELLOW" ? "watch" : (mrLv === "RED" ? "err" : "mut"));
     var mrTxt = mr.label ? (mr.label + (mr.sh_above_ma20 === true ? " · 上证>MA20" : (mr.sh_above_ma20 === false ? " · 上证<MA20" : ""))) : "";
     var aceStr = "深蹲反抽:" + (ac.TAIL_R4 || 0) + " · 大阳反杀:" + (ac.TAIL_R3 || 0) + " · 科创新高:" + (ac.TAIL_H5 || 0) + " · 创业阴洗:" + (ac.TAIL_H2 || 0);
+    var midA = b.middayAnchor || {};
+    var pmMeta = b.pmRightMeta || {};
+    var midSt = String(midA.status || "").trim();
+    var midOk = midSt === "ACTIVE" || midSt === "CAPTURED" || midSt === "LOCKED";
+    var sneakNum = UI.num(pmMeta.sneak_blocked_count);
+    var midBadgeTxt = midSt
+      ? ("11:30午锚:" + midSt + (sneakNum !== null && sneakNum > 0 ? (" · 剔偷袭 " + Math.round(sneakNum)) : ""))
+      : "";
     var z3Children = [
       h("div", { class: "blk-hd" }, [
         h("span", { class: "blk-tt" }, "🌇 14:40–14:55 尾盘双创正向雷达（四大王牌）"),
-        h("span", { class: "sb acc mono" }, trMeta.engine_version || "tail_v6.0"),
+        h("span", { class: "sb acc mono" }, trMeta.engine_version || "tail_v6.1"),
         mrTxt ? h("span", { class: "sb " + mrCls, title: mr.hint || "" }, mrTxt) : null,
         h("span", { class: "sb watch mono" }, b.tailCount + " 只命中 · " + aceStr),
+        midBadgeTxt ? h("span", { class: "sb " + (midOk ? "ok" : "mut") + " mono", title: midA.captured_at ? ("午锚锁定 " + midA.captured_at) : "11:31 午盘快照锚点状态" }, midBadgeTxt) : null,
         trMeta.sector_hot_count > 0 ? h("span", { class: "sb main mono" }, "🔥 热板块 " + trMeta.sector_hot_count) : null,
         trMeta.scanned_at ? h("span", { class: "sb mut mono", style: { marginLeft: "auto" } }, "扫描 " + String(trMeta.scanned_at).slice(-8)) : null
       ])
@@ -653,6 +670,78 @@
           return stockPill(n.code, (n.name || n.code) + " (" + UI.pct(n.pct, 1) + ")", humanizeStrategyTag(n.near_ace || "") + " " + (n.gap_note || ""));
         }))
       ]));
+    }
+    if (b.pmRightWatch.length || midSt) {
+      var pmFw = (pmMeta.forward_watch && typeof pmMeta.forward_watch === "object") ? pmMeta.forward_watch : {};
+      var fwTot = UI.num(pmFw.total_entries);
+      var fwTgt = UI.num(pmFw.target_entries);
+      var pmTot = UI.num(pmMeta.total_matched);
+      var slot2Num = UI.num(pmMeta.slot2_count);
+      var pmChildren = [
+        h("div", { class: "pm-watch-hd" }, [
+          h("span", { class: "pm-watch-tt" }, "🔭 午后右侧·双核强基因观察池（前向 " + (fwTot !== null ? Math.round(fwTot) : 0) + "/" + (fwTgt !== null ? Math.round(fwTgt) : 30) + " 笔 · 仅公开研究观察）"),
+          h("span", { class: "sb " + (midOk ? "ok" : "mut") + " mono" }, midBadgeTxt || "11:30午锚:IDLE"),
+          b.pmRightWatch.length
+            ? h("span", { class: "sb watch mono" }, "命中 " + (pmTot !== null ? Math.round(pmTot) : b.pmRightWatch.length) + " 只" + (slot2Num !== null ? (" · SLOT2 " + Math.round(slot2Num) + " 只") : ""))
+            : null
+        ])
+      ];
+      if (!b.pmRightWatch.length) {
+        var pmEmpty = midSt === "ACTIVE"
+          ? (pmMeta.status === "EARLY_PM_PREVIEW"
+              ? "当前为早下午预览窗(13:00–14:39)，午后右侧双核命中 0 只（推荐 14:40 初筛 / 14:48 防偷袭确认）。"
+              : "今日午后右侧双核（PM01反核 / PM02热推）命中 0 只，宁缺毋滥。")
+          : (midSt === "CAPTURED" || midSt === "LOCKED"
+              ? "11:30 午盘快照锚点已锁定，待 13:00 下午盘开启后自动比对午后右侧双核信号。"
+              : "等待 11:31 午盘快照锚点就绪后，于下午盘自动比对午后右侧双核信号。");
+        pmChildren.push(h("div", { class: "pwhy" }, pmEmpty));
+      } else {
+        pmChildren.push(h("div", { class: "pm-watch-list" }, b.pmRightWatch.slice(0, 6).map(function (p) {
+          var c6 = UI.normCode6(p.code);
+          var pmM = (p.pm_metrics && typeof p.pm_metrics === "object") ? p.pm_metrics : {};
+          var sRank = UI.num(p.slot_rank);
+          var slotPref = (p.slot2_pick && sRank !== null) ? ("SLOT" + Math.round(sRank) + "·") : "";
+          var shortTag = String(p.strategy_short || humanizeStrategyTag(p.strategy_tag) || "午后右侧");
+          var pxV = UI.num(p.price);
+          var pctV = UI.num(p.pct);
+          var amV = UI.num(pmM.am_ret_pct);
+          var pmV = UI.num(pmM.pm_ret_pct);
+          var circV = UI.num(p.circ_mcap_yi);
+          var scoreV = UI.num(p.score);
+          var tailV = UI.num(pmM.ret_tail_pct);
+          var guardTxt = pmM.tail_guard_state === "VERIFIED_CLEAN"
+            ? (tailV !== null ? ("尾段" + UI.pct(tailV, 1) + "✓") : "防偷袭✓")
+            : (pmM.tail_guard_state === "NO_1440_ANCHOR" ? "⚠缺14:40锚" : "待14:48防偷袭");
+          var dets = [];
+          if (amV !== null) dets.push("早" + UI.pct(amV, 1));
+          if (pmV !== null) dets.push("午" + UI.pct(pmV, 1));
+          if (circV !== null) dets.push("流" + UI.fmt(circV, 0) + "亿");
+          var metas = [];
+          if (scoreV !== null) metas.push("评" + UI.fmt(scoreV, 1));
+          metas.push(guardTxt);
+          if (Array.isArray(p.reasons) && p.reasons[0]) metas.push(String(p.reasons[0]));
+          var copyPmBtn = h("button", {
+            type: "button",
+            class: "tbtn",
+            onClick: function () { copyCodeQuick(c6, copyPmBtn); }
+          }, "📋 复制");
+          return h("div", { class: "pm-watch-row" }, [
+            h("div", { class: "pm-watch-main" }, [
+              h("span", { class: "sb " + (p.slot2_pick ? "ok" : "mut") }, slotPref + shortTag),
+              stockTrigger(c6, p.name || c6, shortTag + (metas.length ? (" · " + metas.join(" · ")) : "")),
+              (pxV !== null || pctV !== null)
+                ? h("span", { class: "mono " + UI.signCls(pctV) }, (pxV !== null ? UI.fmt(pxV, 2) : "—") + (pctV !== null ? (" (" + UI.pct(pctV, 2) + ")") : ""))
+                : null,
+              dets.length ? h("span", { class: "mut mono" }, dets.join(" · ")) : null
+            ]),
+            h("div", { class: "pm-watch-meta" }, [
+              h("span", { class: "mut mono" }, metas.join(" · ")),
+              copyPmBtn
+            ])
+          ]);
+        })));
+      }
+      z3Children.push(h("div", { class: "pm-watch-box" }, pmChildren));
     }
     box.appendChild(h("div", { class: "blk" }, z3Children));
   }

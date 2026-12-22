@@ -237,6 +237,18 @@ html[data-sidebar="collapsed"] .sidebar{
 }
 .pcard.is-tail{border-color:var(--amber-bd);border-left:3.5px solid var(--amber)}
 .pcard-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.pm-watch-box{
+  padding:10px 14px 12px;border-top:1px dashed var(--line);background:var(--panel);
+  display:flex;flex-direction:column;gap:8px;
+}
+.pm-watch-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pm-watch-tt{font-size:12px;font-weight:700;color:var(--txt)}
+.pm-watch-list{display:flex;flex-direction:column;gap:6px}
+.pm-watch-row{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  padding:6px 9px;border-radius:7px;background:var(--card);border:1px solid var(--line-soft);
+}
+.pm-watch-main,.pm-watch-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .hm-grade{
   display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;
   border-radius:6px;font-size:12px;font-weight:800;border:1px solid transparent;
