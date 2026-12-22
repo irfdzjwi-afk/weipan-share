@@ -506,7 +506,7 @@
 
       container.appendChild(h("div", { class: "blk" }, [
         h("div", { class: "blk-hd" }, [
-          h("span", { class: "blk-tt" }, "📚 脱敏历史双盲题库（60 题 · 全部 50~499 亿真历史行情）"),
+          h("span", { class: "blk-tt" }, "📚 脱敏历史双盲题库（60 题 · 主板 30~150亿 / 双创 50~300亿 真历史行情）"),
           h("span", { class: "sb mut" }, "防剧透：价格归一化 + 隐藏日期，结算后揭晓真身")
         ]),
         h("div", { class: "blk-bd" }, [filterBar, wall])
