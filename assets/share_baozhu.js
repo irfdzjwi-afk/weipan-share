@@ -245,10 +245,25 @@
       }
       state.finished = true;
       state.reveal = decodeReveal(state.puzzle.reveal_b64);
-      // 按实际参与区间精确计算同期死拿收益率
+      // 按实际参与区间精确计算同期死拿收益率与短线 T+1 / 1+1日盘中最高冲高基准
       var c0 = state.puzzle.bars[state.puzzle.warmup - 1][3];
       var c1 = state.puzzle.bars[state.barIdx][3];
       state.reveal.bh_pct = c0 > 0 ? Number((((c1 / c0) - 1) * 100).toFixed(2)) : 0;
+
+      var firstBuy = state.markers.find(function (m) { return m.side === "B"; });
+      var entryIdx = firstBuy ? firstBuy.idx : (state.puzzle.warmup - 1);
+      var entryPx = firstBuy ? firstBuy.price : c0;
+      if (entryPx > 0 && state.puzzle.bars[entryIdx + 1]) {
+        var h1 = Number(state.puzzle.bars[entryIdx + 1][1]) || 0;
+        var h2 = state.puzzle.bars[entryIdx + 2] ? (Number(state.puzzle.bars[entryIdx + 2][1]) || 0) : h1;
+        if (state.reveal.t1_high_pct == null && h1 > 0) {
+          state.reveal.t1_high_pct = Number((((h1 / entryPx) - 1) * 100).toFixed(2));
+        }
+        if (state.reveal.t12_high_pct == null && Math.max(h1, h2) > 0) {
+          state.reveal.t12_high_pct = Number((((Math.max(h1, h2) / entryPx) - 1) * 100).toFixed(2));
+        }
+        state.reveal.surge_anchor_label = firstBuy ? ("买点Day " + (entryIdx + 1)) : "基准买点";
+      }
 
       var retPct = ((state.cash / INIT_ROUND_CASH) - 1) * 100;
       var ptsDelta = Math.round(retPct * 35);
@@ -414,27 +429,53 @@
           ]));
         } else if (state.reveal) {
           var rv = state.reveal;
-          var alpha = retPct - (Number(rv.bh_pct) || 0);
-          rightBody.push(h("div", { class: "bz-reveal" }, [
-            h("div", { style: { fontWeight: "800", fontSize: "14px", color: "var(--txt-strong)", marginBottom: "4px" } }, "🎯 真身揭晓：" + rv.name + " (" + (rv.code_masked || "***") + ")"),
-            h("div", { class: "mut", style: { fontSize: "12px" } }, "行业：" + rv.sector + " · 区间：" + rv.period + " · 预热结构：" + p.cat),
+          function parseFiniteNum(v) {
+            if (v === null || v === undefined || typeof v === "boolean") return null;
+            if (typeof v === "string" && v.trim() === "") return null;
+            var n = Number(v);
+            return Number.isFinite(n) ? n : null;
+          }
+          var bhPct = parseFiniteNum(rv.bh_pct) || 0;
+          var alpha = retPct - bhPct;
+          var t1Hi = parseFiniteNum(rv.t1_high_pct);
+          if (t1Hi === null && p.surge_eval) t1Hi = parseFiniteNum(p.surge_eval.t1_high_pct);
+          var t12Hi = parseFiniteNum(rv.t12_high_pct);
+          if (t12Hi === null && p.surge_eval) t12Hi = parseFiniteNum(p.surge_eval.t12_high_pct);
+          var bestSurge = t12Hi !== null ? t12Hi : t1Hi;
+          var surgeTierText = bestSurge === null ? "" : (bestSurge >= 7 ? "≥+7% 强冲高" : (bestSurge >= 5 ? "≥+5% 达标冲高" : (bestSurge >= 3 ? "≥+3% 合格冲高" : "<+3% 偏弱")));
+          var surgeTierCls = bestSurge === null ? "mut" : (bestSurge >= 7 ? "ok" : (bestSurge >= 3 ? "watch" : "mut"));
+          var rvName = rv.name || "—";
+          var rvSector = rv.sector || "—";
+          var rvPeriod = rv.period || "—";
+          var revealChildren = [
+            h("div", { style: { fontWeight: "800", fontSize: "14px", color: "var(--txt-strong)", marginBottom: "4px" } }, "🎯 真身揭晓：" + rvName + " (" + (rv.code_masked || "***") + ")"),
+            h("div", { class: "mut", style: { fontSize: "12px" } }, "行业：" + rvSector + " · 区间：" + rvPeriod + " · 预热结构：" + (p.cat || "—")),
             h("div", { class: "mono", style: { marginTop: "6px", fontSize: "12.5px" } }, [
               "你的收益 ", h("b", { class: UI.signCls(retPct) }, UI.pct(retPct, 2)),
-              " ｜ 死拿 ", h("b", { class: UI.signCls(rv.bh_pct) }, UI.pct(rv.bh_pct, 2)),
+              " ｜ 死拿 ", h("b", { class: UI.signCls(bhPct) }, UI.pct(bhPct, 2)),
               " ｜ 超额 ", h("b", { class: UI.signCls(alpha) }, UI.pct(alpha, 2))
-            ]),
-            h("div", { style: { display: "flex", gap: "6px", marginTop: "8px" } }, [
-              h("button", { type: "button", class: "tbtn on", onClick: function () { startPuzzle(p); } }, "再练一次"),
-              h("button", {
-                type: "button", class: "tbtn amber-btn",
-                onClick: function () {
-                  var idx = puzzles.indexOf(p);
-                  var nxt = puzzles[(idx + 1) % puzzles.length];
-                  if (nxt) startPuzzle(nxt);
-                }
-              }, "下一题 →")
             ])
+          ];
+          if (t1Hi !== null || t12Hi !== null) {
+            revealChildren.push(h("div", { class: "mono", style: { marginTop: "5px", fontSize: "12px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" } }, [
+              h("span", { class: "mut" }, (rv.surge_anchor_label || "买点") + "冲高:"),
+              t1Hi !== null ? h("span", null, ["T+1 ", h("b", { class: UI.signCls(t1Hi) }, UI.pct(t1Hi, 2))]) : null,
+              t12Hi !== null ? h("span", null, ["1+1日 ", h("b", { class: UI.signCls(t12Hi) }, UI.pct(t12Hi, 2))]) : null,
+              surgeTierText ? h("span", { class: "sb " + surgeTierCls }, surgeTierText) : null
+            ]));
+          }
+          revealChildren.push(h("div", { style: { display: "flex", gap: "6px", marginTop: "8px" } }, [
+            h("button", { type: "button", class: "tbtn on", onClick: function () { startPuzzle(p); } }, "再练一次"),
+            h("button", {
+              type: "button", class: "tbtn amber-btn",
+              onClick: function () {
+                var idx = puzzles.indexOf(p);
+                var nxt = puzzles[(idx + 1) % puzzles.length];
+                if (nxt) startPuzzle(nxt);
+              }
+            }, "下一题 →")
           ]));
+          rightBody.push(h("div", { class: "bz-reveal" }, revealChildren));
         }
 
         rightBody.push(h("div", { class: "bz-log mono" }, state.logs.slice(0, 12).map(function (lg) {

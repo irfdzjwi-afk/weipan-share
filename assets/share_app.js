@@ -380,6 +380,19 @@
     for (var b = 0; b < acePositiveModes.length; b++) openAceCount += acePositiveModes[b].rows.length;
     var tr = (core && core.tail_radar) || {};
     var tailCands = Array.isArray(tr.candidates) ? tr.candidates : [];
+    function isTailMainBuyable(c) {
+      if (!c || typeof c !== "object") return false;
+      if (typeof c.is_main_buyable === "boolean") return c.is_main_buyable;
+      var st = String(c.arena_brake_status || "ACTIVE").toUpperCase();
+      if (st === "BRAKED" || st === "CIRCUIT_BROKEN" || st === "OFFLINE") return false;
+      return String(c.strategy_tag || "").toUpperCase() === "TAIL_R4";
+    }
+    var tailMainCands = Array.isArray(tr.main_candidates)
+      ? tr.main_candidates
+      : tailCands.filter(isTailMainBuyable);
+    var tailImproveCands = Array.isArray(tr.improve_watch_candidates)
+      ? tr.improve_watch_candidates
+      : tailCands.filter(function (c) { return !isTailMainBuyable(c); });
     var tailNear = Array.isArray(tr.near_misses) ? tr.near_misses : [];
     var pmRightWatch = Array.isArray(tr.pm_right_watch) ? tr.pm_right_watch : [];
     var pmRightMeta = (tr.pm_right_meta && typeof tr.pm_right_meta === "object") ? tr.pm_right_meta : {};
@@ -393,12 +406,15 @@
       openAceCount: openAceCount,
       tailMeta: tr,
       tailCands: tailCands,
+      tailMainCands: tailMainCands,
+      tailImproveCands: tailImproveCands,
       tailNear: tailNear,
       pmRightWatch: pmRightWatch,
       pmRightMeta: pmRightMeta,
       middayAnchor: middayAnchor,
-      tailCount: tailCands.length,
-      totalCount: mainCount + openAceCount + tailCands.length
+      tailCount: tailMainCands.length,
+      tailImproveCount: tailImproveCands.length,
+      totalCount: mainCount + openAceCount + tailMainCands.length
     };
   }
 
@@ -553,10 +569,23 @@
     if (UI.num(c.buy_upper) !== null) planSegs.push("2%参考笼 ≤" + UI.fmt(c.buy_upper, 2));
     if (UI.num(c.prev_pct) !== null) planSegs.push("昨涨 " + UI.pct(c.prev_pct, 2));
     if (vrVal !== null) planSegs.push(vrLbl + UI.fmt(vrVal, 2) + "x");
+    var brakeSt = String(c.arena_brake_status || "").toUpperCase();
+    var brakeBadge = null;
+    if (brakeSt === "BRAKED") brakeBadge = h("span", { class: "sb err" }, "🛑 3日急刹·仅观察");
+    else if (brakeSt === "CIRCUIT_BROKEN") brakeBadge = h("span", { class: "sb err" }, "🧊 冷宫休眠·仅观察");
+    else if (brakeSt === "OFFLINE") brakeBadge = h("span", { class: "sb err" }, "⛔ 已下线");
+    else if (c.is_main_buyable === false || String(c.hub_tier || "").toUpperCase() === "IMPROVE_03") {
+      brakeBadge = h("span", { class: "sb mut" }, "🧪 待改进观察");
+    }
+    var confBadge = c.confirmed_window_hit
+      ? h("span", { class: "sb acc" }, c.eod_dropped ? "📌14:48曾确认" : "✓14:48确认")
+      : null;
     return h("div", { class: "pcard is-tail" }, [
       h("div", { class: "pch" }, [
         stockTrigger(c6, c.name || c6, (humanizeStrategyTag(c.strategy_tag) || c.strategy_title || "尾盘王牌") + (reasons ? (" · " + reasons) : "")),
         h("span", { class: "sb watch" }, humanizeStrategyTag(c.strategy_tag) || c.strategy_title || "尾盘王牌"),
+        brakeBadge,
+        confBadge,
         buildMaPlanBadge(c),
         UI.num(c.score) !== null ? h("span", { class: "sb acc mono" }, "评 " + UI.fmt(c.score, 1)) : null,
         c.double_hit ? h("span", { class: "sb main" }, "双王牌共振") : null,
@@ -728,9 +757,18 @@
       z3Children.push(h("div", { class: "blk-bd", style: { paddingBottom: "0" } }, [tailSurgeNode]));
     }
     if (b.tailCount === 0) {
-      z3Children.push(h("div", { class: "empty" }, "当前暂无尾盘达标标的（14:40–14:55 窗口内将自动锁定命中）"));
+      var tailEmptyTxt = b.tailImproveCount > 0
+        ? ("当前主力池（非急刹深蹲反抽）0 只命中；另有 " + b.tailImproveCount + " 只待改进/急刹观察信号已默认折叠于下方")
+        : "当前暂无尾盘达标标的（14:40–14:55 窗口内将自动锁定命中）";
+      z3Children.push(h("div", { class: "empty" }, tailEmptyTxt));
     } else {
-      z3Children.push(h("div", { class: "pro-grid" }, b.tailCands.map(buildPicksTailCard)));
+      z3Children.push(h("div", { class: "pro-grid" }, b.tailMainCands.map(buildPicksTailCard)));
+    }
+    if (b.tailImproveCount > 0) {
+      z3Children.push(h("details", { class: "picks-fold" }, [
+        h("summary", null, "🧪 展开尾盘待改进/急刹折叠观察区 (" + b.tailImproveCount + " 只 · 仅复盘观察)"),
+        h("div", { class: "pro-grid", style: { padding: "10px 0 4px" } }, b.tailImproveCands.map(buildPicksTailCard))
+      ]));
     }
     if (b.tailNear.length) {
       z3Children.push(h("details", { class: "picks-fold" }, [
